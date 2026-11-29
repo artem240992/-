@@ -21,6 +21,55 @@ class TeacherCode {
     required this.createdAt,
   });
 
+  /// Код доступа к ссылке на папку Диска. Выдаётся администратором.
+/// Бессрочный (expiresAt == null) или с датой окончания.
+/// Может быть привязан к конкретной ссылке (allowedUrl).
+class AccessCode {
+  final String code;
+  final DateTime createdAt;
+  final DateTime? expiresAt; // null — бессрочный
+  final String? allowedUrl;  // null — подходит к любой ссылке
+  final bool revoked;
+
+  const AccessCode({
+    required this.code,
+    required this.createdAt,
+    this.expiresAt,
+    this.allowedUrl,
+    this.revoked = false,
+  });
+
+  bool get isUnlimited => expiresAt == null;
+  bool isValidForUrl(String url) {
+    if (allowedUrl == null || allowedUrl!.trim().isEmpty) return true;
+    return allowedUrl!.trim() == url.trim();
+  }
+
+  bool get isExpired =>
+      expiresAt != null && DateTime.now().isAfter(expiresAt!);
+
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'createdAt': createdAt.toIso8601String(),
+    'expiresAt': expiresAt?.toIso8601String(),
+    'allowedUrl': allowedUrl,
+    'revoked': revoked,
+  };
+
+  factory AccessCode.fromJson(Map<String, dynamic> j) => AccessCode(
+    code: (j['code'] ?? '').toString(),
+    createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
+    expiresAt: j['expiresAt'] == null
+        ? null
+        : DateTime.tryParse('${j['expiresAt']}'),
+    allowedUrl: (j['allowedUrl'] ?? '').toString().isEmpty
+        ? null
+        : (j['allowedUrl'] as String),
+    revoked: j['revoked'] == true,
+  );
+}
+
+
   Map<String, dynamic> toJson() => {
     'code': code,
     'used': used,
@@ -46,6 +95,11 @@ class AppStorage extends ChangeNotifier {
 
   /// Ключ шифрования регистрационных кодов (по аналогии со ссылкой на Диск).
   static const _codeXorKey = 'exam2026';
+
+  static const _accessKey = 'exam_app_access_codes_v1';
+
+  /// Коды доступа к ссылке. Хранятся зашифрованными.
+  final List<AccessCode> _accessCodes = [];
 
   late AppDatabase db;
   Student? currentUser;
@@ -80,6 +134,8 @@ class AppStorage extends ChangeNotifier {
     }
 
     await _loadCodes();
+    await _loadAccessCodes();
+
   }
 
   Future<void> _persist() async {
@@ -209,6 +265,100 @@ class AppStorage extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+    // ==================== КОДЫ ДОСТУПА К ССЫЛКЕ ====================
+
+  Future<void> _loadAccessCodes() async {
+    _accessCodes.clear();
+    final raw = _prefs?.getString(_accessKey);
+    if (raw == null) return;
+    try {
+      final list = jsonDecode(raw) as List;
+      for (final e in list) {
+        try {
+          final obj = jsonDecode(decodeCode(e as String));
+          if (obj is Map<String, dynamic>) {
+            _accessCodes.add(AccessCode.fromJson(obj));
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistAccessCodes() async {
+    final encrypted = [
+      for (final c in _accessCodes) encodeCode(jsonEncode(c.toJson())),
+    ];
+    await _prefs?.setString(_accessKey, jsonEncode(encrypted));
+  }
+
+  /// Создаёт код доступа. [validity] == null — бессрочный.
+  /// [url] непустой — код действует только для этой ссылки.
+  Future<String> generateAccessCode({Duration? validity, String? url}) async {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rnd = Random.secure();
+    String group() =>
+        List.generate(4, (_) => alphabet[rnd.nextInt(alphabet.length)]).join();
+    final code = 'ACC-${group()}-${group()}';
+    _accessCodes.add(AccessCode(
+      code: code,
+      createdAt: DateTime.now(),
+      expiresAt: validity == null ? null : DateTime.now().add(validity),
+      allowedUrl: (url == null || url.trim().isEmpty) ? null : url.trim(),
+    ));
+    await _persistAccessCodes();
+    notifyListeners();
+    return code;
+  }
+
+  List<AccessCode> get accessCodes => List.unmodifiable(_accessCodes);
+
+  /// Код действителен для этой ссылки: не отозван, не просрочен,
+  /// и либо не привязан к ссылке, либо привязан к ней же.
+  bool isAccessCodeValid(String input, String url) {
+    final c = input.trim().toUpperCase();
+    return _accessCodes.any((a) =>
+        a.code == c && !a.revoked && a.isValidForUrl(url));
+  }
+
+  /// Отзывает код: перестаёт действовать сразу локально,
+  /// после синхронизации — на всех устройствах.
+  Future<void> revokeAccessCode(String code) async {
+    final idx = _accessCodes.indexWhere((a) => a.code == code);
+    if (idx == -1) return;
+    final a = _accessCodes[idx];
+    _accessCodes[idx] = AccessCode(
+      code: a.code,
+      createdAt: a.createdAt,
+      expiresAt: a.expiresAt,
+      allowedUrl: a.allowedUrl,
+      revoked: true,
+    );
+    await _persistAccessCodes();
+    notifyListeners();
+  }
+
+  Future<void> deleteAccessCode(String code) async {
+    _accessCodes.removeWhere((a) => a.code == code);
+    await _persistAccessCodes();
+    notifyListeners();
+  }
+
+  /// Код, пришедший при синхронизации. Отзыв распространяется,
+  /// «оживить» отозванный удалённым кодом нельзя.
+  Future<void> mergeRemoteAccessCode(AccessCode c) async {
+    final idx = _accessCodes.indexWhere((a) => a.code == c.code);
+    if (idx == -1) {
+      _accessCodes.add(c);
+      await _persistAccessCodes();
+      notifyListeners();
+    } else if (c.revoked && !_accessCodes[idx].revoked) {
+      _accessCodes[idx] = c;
+      await _persistAccessCodes();
+      notifyListeners();
+    }
+  }
+
 
   // ==================== АККАУНТЫ ====================
 

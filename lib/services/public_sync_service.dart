@@ -140,6 +140,14 @@ class PublicSyncService {
         }
         continue;
       }
+      if (name.endsWith('.acod')) {
+        final content = AppStorage.decodeCode(rawText);
+        final obj = jsonDecode(content);
+        if (obj is Map<String, dynamic>) {
+          await storage.mergeRemoteAccessCode(AccessCode.fromJson(obj));
+        }
+      }
+
 
       // --- Обычные JSON-файлы ---
       final body = await _downloadFile(url, f.path);

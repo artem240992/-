@@ -160,4 +160,58 @@ class YandexDiskService {
       'questions_details': questionsDetails,
     };
   }
+
+    /// Выгружает код доступа в /exam_data/code файлом вида ACC_XXXX_XXXX.acod.
+  Future<void> uploadAccessCode(AccessCode code) async {
+    final token = await TokenStorage.getToken();
+    if (token == null) throw Exception('Требуется авторизация в Яндексе');
+
+    await _ensureFolderExists(token, codesFolder);
+
+    final api = YandexDiskApi(_baseUrl, token);
+    final content = AppStorage.encodeCode(jsonEncode(code.toJson()));
+    final bytes = utf8.encode(content);
+
+    final fileName =
+        '${code.code.replaceAll(RegExp(r'[^A-Z0-9]', caseSensitive: false), '_')}.acod';
+    final path = '$codesFolder/$fileName';
+
+    try {
+      await api.uploadDiskResource(
+        path: path,
+        binaryData: bytes,
+        overwrite: true,
+      );
+      print('DISK ACCESS CODE UPLOAD OK: $path');
+    } on DioError catch (e) {
+      print('DISK ACCESS CODE STATUS: ${e.response?.statusCode}');
+      rethrow;
+    }
+  }
+
+  /// Удаляет файл кода доступа (при отзыве или удалении).
+  Future<void> deleteAccessCode(String code) async {
+    final token = await TokenStorage.getToken();
+    if (token == null) return;
+
+    final fileName =
+        '${code.replaceAll(RegExp(r'[^A-Z0-9]', caseSensitive: false), '_')}.acod';
+    final path = '$codesFolder/$fileName';
+
+    final dio = Dio(BaseOptions(
+      baseUrl: _baseUrl,
+      headers: {'Authorization': 'OAuth $token'},
+    ));
+    try {
+      await dio.delete('/v1/disk/resources', queryParameters: {
+        'path': path,
+        'permanently': 'true',
+      });
+      print('DISK ACCESS CODE DELETE OK: $path');
+    } on DioError catch (e) {
+      if (e.response?.statusCode == 404) return;
+      rethrow;
+    }
+  }
+
 }

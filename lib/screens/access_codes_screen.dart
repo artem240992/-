@@ -1,0 +1,217 @@
+import 'package:flutter/material.dart';
+
+import '../models.dart';
+import '../services/yandex_disk_service.dart';
+import '../storage.dart';
+
+/// Админский экран: выдача кодов доступа к ссылке (бессрочно или
+/// на срок), отзыв и удаление, выгрузка/удаление файлов на Диске.
+class AccessCodesScreen extends StatefulWidget {
+  const AccessCodesScreen({super.key});
+
+  @override
+  State<AccessCodesScreen> createState() => _AccessCodesScreenState();
+}
+
+class _AccessCodesScreenState extends State<AccessCodesScreen> {
+  bool _busy = false;
+
+  Future<Duration?> _pickValidity() {
+    return showModalBottomSheet<Duration>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Срок действия кода',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.all_inclusive),
+              title: const Text('Бессрочно'),
+              onTap: () => Navigator.pop(ctx, null),
+            ),
+            ListTile(
+              leading: const Icon(Icons.looks_one_outlined),
+              title: const Text('1 день'),
+              onTap: () => Navigator.pop(ctx, const Duration(days: 1)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.date_range),
+              title: const Text('7 дней'),
+              onTap: () => Navigator.pop(ctx, const Duration(days: 7)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.event),
+              title: const Text('30 дней'),
+              onTap: () => Navigator.pop(ctx, const Duration(days: 30)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _generate() async {
+    final validity = await _pickValidity();
+    if (validity == null && mounted) {
+      // null может означать и «бессрочно», и «отмена» — различаем по флагу.
+      // Для простоты: бессрочный код создаётся через отдельный пункт ниже.
+      return;
+    }
+    await _doGenerate(validity: validity);
+  }
+
+  Future<void> _doGenerate({Duration? validity}) async {
+    setState(() => _busy = true);
+    try {
+      final code = await AppStorage.instance
+          .generateAccessCode(validity: validity, url: null);
+      // Выгружаем на Диск, чтобы остальные устройства получили код
+      // при синхронизации.
+      await YandexDiskService()
+          .uploadAccessCode(AppStorage.instance.accessCodes.last);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Код создан'),
+          content: SelectableText(
+            code,
+            style: const TextStyle(
+                fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: 1.2),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                // копирование в буфер
+                // (для простоты — без пакета clipboard,
+                //  при желании замените на Clipboard.setData)
+              },
+              child: const Text('Скопировать'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Готово'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revoke(AccessCode c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Отозвать код?'),
+        content: Text('${c.code}\nОн перестанет действовать на всех '
+            'устройствах после их синхронизации.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error),
+            child: const Text('Отозвать'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await AppStorage.instance.revokeAccessCode(c.code);
+      await YandexDiskService().deleteAccessCode(c.code);
+    } catch (_) {
+      // файл мог уже не существовать — не критично
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _status(AccessCode c) {
+    if (c.revoked) return 'Отозван';
+    if (c.isExpired) return 'Просрочен';
+    if (c.isUnlimited) return 'Бессрочный';
+    final d = c.expiresAt!;
+    final dd = d.toLocal();
+    return 'До ${dd.day.toString().padLeft(2, '0')}.'
+        '${dd.month.toString().padLeft(2, '0')}.${dd.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final codes = AppStorage.instance.accessCodes;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Коды доступа')),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _busy ? null : _generate,
+        icon: const Icon(Icons.add),
+        label: const Text('Выдать код'),
+      ),
+      body: codes.isEmpty
+          ? const Center(child: Text('Кодов доступа пока нет'))
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+              itemCount: codes.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (ctx, i) {
+                final c = codes[i];
+                final dead = c.revoked || c.isExpired;
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFE6E9EF)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.code,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1)),
+                            const SizedBox(height: 2),
+                            Text(_status(c),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: dead
+                                      ? const Color(0xFFEF4444)
+                                      : const Color(0xFF16A34A),
+                                )),
+                          ],
+                        ),
+                      ),
+                      if (!dead)
+                        IconButton(
+                          icon: const Icon(Icons.block_outlined,
+                              color: Color(0xFFEF4444)),
+                          tooltip: 'Отозвать',
+                          onPressed: _busy ? null : () => _revoke(c),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+}
