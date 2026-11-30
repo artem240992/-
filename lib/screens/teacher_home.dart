@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../services/export_service.dart';
 import '../services/public_sync_service.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
@@ -344,15 +345,15 @@ class _TeacherHomeState extends State<TeacherHome> {
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
         children: [
-          _TicketAccessCard(),
+          const _TicketAccessCard(),
           const SizedBox(height: 40),
-          const Center(
+          Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('📚', style: TextStyle(fontSize: 40)),
-                SizedBox(height: 10),
-                Text(
+                const Text('📚', style: TextStyle(fontSize: 40)),
+                const SizedBox(height: 10),
+                const Text(
                   'Билетов пока нет.\nНажмите «+ Билет», чтобы создать первый.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -370,7 +371,7 @@ class _TeacherHomeState extends State<TeacherHome> {
       itemCount: tickets.length + 1,
       itemBuilder: (context, i) {
         // Первым элементом — управление доступом.
-        if (i == 0) return _TicketAccessCard();
+        if (i == 0) return const _TicketAccessCard();
 
         final t = tickets[i - 1];
         final groups = t.allowedGroups;
@@ -512,6 +513,7 @@ class _TeacherHomeState extends State<TeacherHome> {
                   content: Text('Билеты успешно загружены!'),
                   backgroundColor: Colors.green),
             );
+            setState(() {});
           }
         } else {
           if (mounted) {
@@ -550,7 +552,9 @@ class _TeacherHomeState extends State<TeacherHome> {
           child: Text(
             '[\n'
                 '  {\n'
+                '    "id": "t1",\n'
                 '    "title": "Билет 7. Тема",\n'
+                '    "allowed_groups": ["ИС-21", "ИС-22"],\n'
                 '    "questions": [\n'
                 '      {\n'
                 '        "text": "Текст вопроса?",\n'
@@ -566,8 +570,9 @@ class _TeacherHomeState extends State<TeacherHome> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Понятно')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
         ],
       ),
     );
@@ -689,6 +694,8 @@ class _TeacherHomeState extends State<TeacherHome> {
 
 /// Плитка-переход к экрану управления доступом билетов к группам.
 class _TicketAccessCard extends StatelessWidget {
+  const _TicketAccessCard();
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -724,8 +731,8 @@ class _TicketAccessCard extends StatelessWidget {
                       SizedBox(height: 3),
                       Text(
                         'Каким группам открыт каждый билет',
-                        style: TextStyle(
-                            fontSize: 12, color: Color(0xFF64748B)),
+                        style:
+                        TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                       ),
                     ],
                   ),
@@ -1040,6 +1047,24 @@ class _TeacherProfileTab extends StatelessWidget {
             _MiniStat(label: 'Билетов', value: '${storage.db.tickets.length}'),
             _MiniStat(label: 'Попыток', value: '${storage.db.results.length}'),
           ],
+        ),
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          onPressed: () async {
+            final err = await ExportService.exportTeacherData();
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              backgroundColor: err == null ? Colors.green : Colors.red,
+              content:
+              Text(err ?? 'Билеты и студенты выгружены в JSON-файл'),
+            ));
+          },
+          icon: const Icon(Icons.file_download_outlined, size: 18),
+          label: const Text('Выгрузить билеты и студентов'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
         ),
         const SizedBox(height: 18),
         OutlinedButton.icon(

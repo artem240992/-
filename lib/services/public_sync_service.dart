@@ -7,9 +7,9 @@ import '../models.dart';
 import '../services/database_service.dart';
 import '../services/yandex_disk_service.dart';
 import '../services/sync_settings.dart';
+import '../services/json_validator.dart';
 import '../storage.dart';
 import 'connection_settings.dart';
-
 
 /// Синхронизация из публичной папки Яндекс Диска.
 ///
@@ -23,6 +23,10 @@ import 'connection_settings.dart';
 /// Использованный код удаляется из публичной папки: при регистрации
 /// сразу (deleteTeacherCodeRemote в экране регистрации) и подстраховкой —
 /// при синхронизации, если пришёл файл со статусом «использован».
+///
+/// Валидация: билеты и студенты перед разбором проверяются
+/// JsonValidator. Битые записи пропускаются с записью в лог —
+/// один кривой файл не прерывает всю синхронизацию.
 class PublicSyncService {
   static const _base = 'https://cloud-api.yandex.net/v1/disk/public/resources';
 
@@ -76,7 +80,6 @@ class PublicSyncService {
     if (saved != null && saved.trim().isNotEmpty) return saved.trim();
     return encodedDefault;
   }
-
 
   /// Точка входа: расшифровывает ссылку и запускает синхронизацию,
   /// превращая сетевые сбои в понятные сообщения.
@@ -193,6 +196,13 @@ class PublicSyncService {
       }
 
       if (json.containsKey('questions')) {
+        // Валидация билета: битый билет пропускается с причиной,
+        // остальные файлы обрабатываются как прежде.
+        final err = JsonValidator.validateTicketJson(json);
+        if (err != null) {
+          debugPrint('YandexSync: ticket skipped "${f.name}": $err');
+          continue;
+        }
         try {
           Ticket t = _ticketFromJson(json);
           // В удалённом файле нет поля allowed_groups — это старый JSON
@@ -214,14 +224,26 @@ class PublicSyncService {
           debugPrint('YandexSync: ticket parse error "${f.name}": $e');
         }
       } else if (json['students'] is List) {
+        // Валидация каждого элемента списка: один кривой студент
+        // больше не уронит весь файл — только сам элемент.
         for (final s in (json['students'] as List)) {
-          if (s is Map<String, dynamic>) {
-            newStudents.add(_studentFromJson(s));
-            students++;
+          if (s is! Map) continue;
+          final sm = Map<String, dynamic>.from(s);
+          final err = JsonValidator.validateStudentJson(sm);
+          if (err != null) {
+            debugPrint('YandexSync: student skipped in "${f.name}": $err');
+            continue;
           }
+          newStudents.add(_studentFromJson(sm));
+          students++;
         }
         debugPrint('YandexSync: students list ok "${f.name}"');
       } else if (json['login'] != null) {
+        final err = JsonValidator.validateStudentJson(json);
+        if (err != null) {
+          debugPrint('YandexSync: student skipped "${f.name}": $err');
+          continue;
+        }
         newStudents.add(_studentFromJson(json));
         students++;
         debugPrint('YandexSync: single student ok "${f.name}"');
@@ -325,7 +347,8 @@ class PublicSyncService {
 
   /// Загружает файл кода преподавателя на Диск через общий сервис
   /// (тот же токен, что и у выгрузки результатов). Файл ложится
-  /// в /exam_results/TCH_XXXX_XXXX.ecod.
+  /// в /exam_data/code/TCH_XXXX_XXXX.ecod. Неиспользованные коды
+  /// не публикуются — проверка внутри uploadTeacherCode.
   static Future<void> publishTeacherCode(TeacherCode c) async {
     await YandexDiskService().uploadTeacherCode(c);
   }

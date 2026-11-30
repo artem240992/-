@@ -1,11 +1,75 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'utils.dart';
+import 'services/json_validator.dart';
+import 'dart:typed_data';
+
+/// Хэширование паролей: итеративное перемешивание SHA-256 со случайной
+/// солью. Формат хранения: "salt:hash" — salt и hash в hex по 32 байта.
+/// По хэшу нельзя восстановить пароль и залогиниться под студентом.
+class PasswordHasher {
+  static const _iterations = 10000;
+
+  /// Похоже ли значение на уже захэшированный пароль ("salt:hash").
+  /// Используется для одноразовой миграции и для проверки файлов,
+  /// пришедших из синхронизации со старых версий приложения.
+  static bool isHashed(String stored) {
+    final parts = stored.split(':');
+    if (parts.length != 2) return false;
+    return parts[0].length == 64 &&
+        parts[1].length == 64 &&
+        _isHex(parts[0]) &&
+        _isHex(parts[1]);
+  }
+
+  static String hash(String password) {
+    final salt = _randomSalt();
+    return '$salt:${_derive(password, salt)}';
+  }
+
+  static bool verify(String password, String stored) {
+    final parts = stored.split(':');
+    if (parts.length != 2) return false;
+    return _constantTimeEquals(_derive(password, parts[0]), parts[1]);
+  }
+
+  static String _derive(String password, String saltHex) {
+    var bytes = Uint8List.fromList(utf8.encode('$saltHex:$password'));
+    for (var i = 0; i < _iterations; i++) {
+      bytes = Uint8List.fromList(sha256.convert(bytes).bytes);
+    }
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String _randomSalt() {
+    final rnd = Random.secure();
+    return List.generate(32, (_) => rnd.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  static bool _isHex(String s) => s.codeUnits.every((c) =>
+  (c >= 0x30 && c <= 0x39) || // 0-9
+      (c >= 0x41 && c <= 0x46) || // A-F
+      (c >= 0x61 && c <= 0x66)); // a-f
+
+  /// Сравнение за постоянное время, чтобы не подсказывать таймингом,
+  /// сколько символов совпало.
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+}
 
 /// Код доступа к ссылке на папку Диска. Выдаётся администратором.
 /// Бессрочный (expiresAt == null) или с датой окончания.
@@ -14,7 +78,7 @@ class AccessCode {
   final String code;
   final DateTime createdAt;
   final DateTime? expiresAt; // null — бессрочный
-  final String? allowedUrl;  // null — подходит к любой ссылке
+  final String? allowedUrl; // null — подходит к любой ссылке
   final bool revoked;
 
   const AccessCode({
@@ -31,8 +95,7 @@ class AccessCode {
     return allowedUrl!.trim() == url.trim();
   }
 
-  bool get isExpired =>
-      expiresAt != null && DateTime.now().isAfter(expiresAt!);
+  bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
 
   Map<String, dynamic> toJson() => {
     'code': code,
@@ -110,6 +173,10 @@ class AppStorage extends ChangeNotifier {
   /// Регистрационные коды преподавателей. Хранятся зашифрованными.
   final List<TeacherCode> _teacherCodes = [];
 
+  /// Список причин пропуска последнего импорта — можно показать
+  /// снекбаром или диалогом из вызывающего экрана.
+  List<String> lastImportSkipped = [];
+
   Future<void> load() async {
     _prefs = await SharedPreferences.getInstance();
 
@@ -126,6 +193,11 @@ class AppStorage extends ChangeNotifier {
       await _persist();
     }
 
+    // Одноразовая миграция паролей: все plaintext-пароли в базе
+    // заменяются на хэши. Идемпотентно — хэшированный пароль содержит
+    // "salt:hash" и повторно не хэшируется.
+    await _migratePasswords();
+
     final sessionId = _prefs!.getString(_sessionKey);
     if (sessionId != null) {
       currentUser = _findStudent(sessionId);
@@ -134,7 +206,32 @@ class AppStorage extends ChangeNotifier {
 
     await _loadCodes();
     await _loadAccessCodes();
+  }
 
+  /// Переводит все пароли студентов и преподавателей из открытого вида
+  /// в хэш. Вызывается при каждой загрузке, но меняет что-то только
+  /// если в базе остались plaintext-пароли.
+  Future<void> _migratePasswords() async {
+    var migrated = false;
+    for (var i = 0; i < db.students.length; i++) {
+      final s = db.students[i];
+      // Пустой пароль — это выданный преподавателем логин из students.json
+      // без пароля; студент задаёт пароль сам при регистрации.
+      if (s.password.isEmpty || PasswordHasher.isHashed(s.password)) continue;
+      db.students[i] = Student(
+        id: s.id,
+        login: s.login,
+        password: PasswordHasher.hash(s.password),
+        name: s.name,
+        group: s.group,
+        role: s.role,
+        isPro: s.isPro,
+      );
+      migrated = true;
+    }
+    if (migrated) {
+      await _persist();
+    }
   }
 
   Future<void> _persist() async {
@@ -146,6 +243,41 @@ class AppStorage extends ChangeNotifier {
       if (s.id == id) return s;
     }
     return null;
+  }
+
+  /// Проверяет пароль пользователя: хэшированный — через verify,
+  /// ещё не захэшированный (вдруг миграция не дошла) — прямым сравнением
+  /// с последующим обновлением до хэша.
+  bool _passwordMatches(Student s, String input) {
+    if (PasswordHasher.isHashed(s.password)) {
+      return PasswordHasher.verify(input, s.password);
+    }
+    final plainOk = s.password == input;
+    if (plainOk) {
+      // Обновляем до хэша в фоне; ошибка записи не критична — миграция
+      // всё равно сработает при следующей загрузке.
+      final idx = db.students.indexWhere((e) => e.id == s.id);
+      if (idx != -1) {
+        db.students[idx] = Student(
+          id: s.id,
+          login: s.login,
+          password: PasswordHasher.hash(input),
+          name: s.name,
+          group: s.group,
+          role: s.role,
+          isPro: s.isPro,
+        );
+        _persist();
+      }
+    }
+    return plainOk;
+  }
+
+  /// Приводит пароль, пришедший извне (JSON-импорт, синхронизация),
+  /// к хранимому виду: plaintext хэшируется, хэш остаётся как есть.
+  String _preparePassword(String password) {
+    if (password.isEmpty || PasswordHasher.isHashed(password)) return password;
+    return PasswordHasher.hash(password);
   }
 
   // ==================== РЕГИСТРАЦИОННЫЕ КОДЫ ПРЕПОДАВАТЕЛЕЙ ====================
@@ -317,7 +449,7 @@ class AppStorage extends ChangeNotifier {
   bool isAccessCodeValid(String input, String url) {
     final c = input.trim().toUpperCase();
     return _accessCodes.any((a) =>
-    a.code == c && !a.revoked && a.isValidForUrl(url));
+    a.code == c && !a.revoked && !a.isExpired && a.isValidForUrl(url));
   }
 
   /// Отзывает код: перестаёт действовать сразу локально,
@@ -388,7 +520,7 @@ class AppStorage extends ChangeNotifier {
   Future<String?> login(String login, String password) async {
     for (final s in db.students) {
       if (s.login.toLowerCase() == login.toLowerCase() &&
-          s.password == password) {
+          _passwordMatches(s, password)) {
         currentUser = s;
         await _prefs?.setString(_sessionKey, s.id);
         currentUserNotifier.value = s;
@@ -399,10 +531,15 @@ class AppStorage extends ChangeNotifier {
     return 'Неверный логин или пароль';
   }
 
-  /// Регистрация студента. Если учётка с таким логином уже существует
-  /// (выдана преподавателем через students.json или создана ранее),
-  /// а пароль совпадает — просто выполняем вход: человек доказал,
-  /// что это его аккаунт. При чужом пароле — понятное сообщение.
+  /// Регистрация студента. Три сценария:
+  ///
+  /// 1. Логина нет в базе — создаём аккаунт с заданным паролем.
+  /// 2. Логин выдан преподавателем (students.json без пароля, пароль
+  ///    пуст) — регистрация «захватывает» его: студент сам задаёт
+  ///    пароль, выданные ФИО и группа сохраняются, если заполнены.
+  /// 3. Аккаунт уже существует с паролем — при совпадении пароля это
+  ///    вход (человек доказал, что это его аккаунт), при несовпадении —
+  ///    понятное сообщение.
   Future<String?> register({
     required String name,
     required String group,
@@ -412,13 +549,35 @@ class AppStorage extends ChangeNotifier {
     if (password.length < 4) return 'Пароль должен быть не короче 4 символов';
 
     final l = login.trim().toLowerCase();
-    final existing = db.students
-        .where((s) => s.login.toLowerCase() == l)
-        .toList();
+    final existing =
+    db.students.where((s) => s.login.toLowerCase() == l).toList();
 
     if (existing.isNotEmpty) {
       final s = existing.first;
-      if (s.password == password) {
+
+      // Аккаунт без пароля — выданный преподавателем логин.
+      // Регистрация захватывает его: пароль задаёт сам студент.
+      if (s.password.isEmpty) {
+        final idx = db.students.indexWhere((e) => e.id == s.id);
+        final claimed = Student(
+          id: s.id,
+          login: s.login,
+          password: PasswordHasher.hash(password),
+          name: s.name.isEmpty ? name : s.name,
+          group: s.group.isEmpty ? group : s.group,
+          role: 'student',
+          isPro: s.isPro,
+        );
+        db.students[idx] = claimed;
+        await _persist();
+        currentUser = claimed;
+        await _prefs?.setString(_sessionKey, s.id);
+        currentUserNotifier.value = currentUser;
+        notifyListeners();
+        return null;
+      }
+
+      if (_passwordMatches(s, password)) {
         currentUser = s;
         await _prefs?.setString(_sessionKey, s.id);
         currentUserNotifier.value = s;
@@ -432,7 +591,7 @@ class AppStorage extends ChangeNotifier {
     final s = Student(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       login: login,
-      password: password,
+      password: PasswordHasher.hash(password),
       name: name,
       group: group,
       role: 'student',
@@ -464,7 +623,7 @@ class AppStorage extends ChangeNotifier {
       name: name.trim(),
       group: '',
       login: l,
-      password: password,
+      password: PasswordHasher.hash(password),
       role: 'teacher',
     ));
     await _persist();
@@ -519,7 +678,7 @@ class AppStorage extends ChangeNotifier {
     db.students.add(Student(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       login: login,
-      password: password,
+      password: PasswordHasher.hash(password),
       name: name,
       group: group,
       role: 'student',
@@ -531,9 +690,24 @@ class AppStorage extends ChangeNotifier {
 
   /// Дописывает студентов из синхронизации во внутреннюю базу.
   /// Совпадение ищется по id, а при непустом логине — ещё и по логину.
+  ///
+  /// Защита пароля: пустой пароль во входящем файле (новый формат
+  /// students.json без паролей) не затирает заданный локально —
+  /// пароль задаётся на устройстве студента и в публичную папку
+  /// не выгружается. Если пришёл plaintext (со старой версии), он
+  /// хэшируется при записи через _preparePassword.
   Future<void> applySyncStudents(List<Student> incoming) async {
     var changed = false;
-    for (final s in incoming) {
+    for (final raw in incoming) {
+      final s = Student(
+        id: raw.id,
+        login: raw.login,
+        password: _preparePassword(raw.password),
+        name: raw.name,
+        group: raw.group,
+        role: raw.role,
+        isPro: raw.isPro,
+      );
       final idx = db.students.indexWhere((e) =>
       e.id == s.id ||
           (s.login.isNotEmpty &&
@@ -542,7 +716,21 @@ class AppStorage extends ChangeNotifier {
         db.students.add(s);
         changed = true;
       } else if (s.login.isNotEmpty) {
-        db.students[idx] = s;
+        final local = db.students[idx];
+        final keepLocalPassword =
+            s.password.isEmpty && local.password.isNotEmpty;
+        db.students[idx] = Student(
+          id: local.id,
+          login: local.login,
+          password: keepLocalPassword ? local.password : s.password,
+          name:
+          keepLocalPassword && local.name.isNotEmpty ? local.name : s.name,
+          group: keepLocalPassword && local.group.isNotEmpty
+              ? local.group
+              : s.group,
+          role: s.role,
+          isPro: keepLocalPassword ? local.isPro : s.isPro,
+        );
         changed = true;
       }
     }
@@ -627,97 +815,126 @@ class AppStorage extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Импорт билетов с валидацией каждого элемента. Битый билет
+  /// пропускается с причиной в lastImportSkipped, остальные
+  /// импортируются. Возвращает null при успехе (возможно частичном),
+  /// текст ошибки — если импортировать нечего или файл не разобрать.
   Future<String?> importTicketsFromJson(String jsonString) async {
+    lastImportSkipped = [];
     try {
       final dynamic parsed = jsonDecode(jsonString);
       if (parsed is! List) return 'Ожидается массив билетов [...]';
 
       int importedCount = 0;
 
-      for (var item in parsed) {
-        if (item is! Map) continue;
+      for (var i = 0; i < parsed.length; i++) {
+        final item = parsed[i];
+        if (item is! Map) {
+          lastImportSkipped.add('Билет ${i + 1}: элемент не объект {...}');
+          continue;
+        }
+        final map = Map<String, dynamic>.from(item);
 
-        final title = item['title'] as String? ?? 'Без названия';
-        final questionsList = item['questions'] as List<dynamic>? ?? [];
+        // Битый билет пропускается, остальные импортируются.
+        final err = JsonValidator.validateTicketJson(map);
+        if (err != null) {
+          lastImportSkipped.add('Билет ${i + 1} «${map['title'] ?? '?'}»: $err');
+          continue;
+        }
 
-        final questions = questionsList.map((q) {
+        final questions = (map['questions'] as List).map((q) {
+          final qq = Map<String, dynamic>.from(q as Map);
           return Question(
-            text: q['text'] as String,
-            options: List<String>.from(q['options'] as List),
-            correct: q['correct'] as int,
-            hint: q['hint'] as String?,
+            text: qq['text'] as String,
+            options: List<String>.from(qq['options'] as List),
+            correct: qq['correct'] as int,
+            hint: qq['hint'] as String?,
           );
         }).toList();
 
-        final newTicket = Ticket(
+        db.tickets.add(Ticket(
           id: 'import_${DateTime.now().microsecondsSinceEpoch}_$importedCount',
-          title: title,
+          title: map['title'] as String,
           questions: questions,
-        );
-
-        db.tickets.add(newTicket);
+        ));
         importedCount++;
       }
 
-      if (importedCount == 0) return 'В файле не найдено билетов';
+      if (importedCount == 0) {
+        if (lastImportSkipped.isNotEmpty) {
+          return 'Не удалось импортировать билеты:\n'
+              '${lastImportSkipped.join('\n')}';
+        }
+        return 'В файле не найдено билетов';
+      }
 
       await _persist();
       notifyListeners();
+      debugPrint('ImportTickets: загружено $importedCount, '
+          'пропущено ${lastImportSkipped.length}: $lastImportSkipped');
       return null;
     } catch (e) {
       return 'Ошибка парсинга JSON: $e';
     }
   }
 
+  /// Импорт студентов с валидацией каждого элемента. Пароль опционален:
+  /// файл без паролей — список «выданных логинов» (студент задаст пароль
+  /// сам при регистрации), plaintext из файла хэшируется на месте.
   Future<String?> importStudentsFromJson(String jsonString) async {
+    lastImportSkipped = [];
     try {
       final dynamic parsed = jsonDecode(jsonString);
       if (parsed is! List) return 'Ожидается массив студентов [...]';
 
       int importedCount = 0;
-      int skippedCount = 0;
 
-      for (var item in parsed) {
-        if (item is! Map) continue;
+      for (var i = 0; i < parsed.length; i++) {
+        final item = parsed[i];
+        if (item is! Map) {
+          lastImportSkipped.add('Студент ${i + 1}: элемент не объект {...}');
+          continue;
+        }
+        final map = Map<String, dynamic>.from(item);
 
-        final login = item['login'] as String?;
-        final password = item['password'] as String?;
-        final name = item['name'] as String?;
-        final group = item['group'] as String?;
-
-        if (login == null ||
-            password == null ||
-            name == null ||
-            group == null) {
-          skippedCount++;
+        final err = JsonValidator.validateStudentJson(map);
+        if (err != null) {
+          lastImportSkipped
+              .add('Студент ${i + 1} «${map['login'] ?? '?'}»: $err');
           continue;
         }
 
+        final login = map['login'] as String;
         if (db.students
             .any((s) => s.login.toLowerCase() == login.toLowerCase())) {
-          skippedCount++;
+          lastImportSkipped.add('Студент «$login»: логин уже занят');
           continue;
         }
 
+        final password = map['password'] as String?;
         db.students.add(Student(
           id: '${DateTime.now().microsecondsSinceEpoch}_$importedCount',
           login: login,
-          password: password,
-          name: name,
-          group: group,
+          password: (password == null || password.isEmpty)
+              ? ''
+              : PasswordHasher.hash(password),
+          name: map['name'] as String,
+          group: map['group'] as String,
           role: 'student',
         ));
         importedCount++;
       }
 
-      if (importedCount == 0 && skippedCount > 0) {
-        return 'Не удалось импортировать ни одного студента. Возможно, логины уже заняты или формат неверный.';
+      if (importedCount == 0 && lastImportSkipped.isNotEmpty) {
+        return 'Не удалось импортировать студентов:\n'
+            '${lastImportSkipped.join('\n')}';
       }
-
       if (importedCount == 0) return 'В файле не найдено студентов';
 
       await _persist();
       notifyListeners();
+      debugPrint('ImportStudents: загружено $importedCount, '
+          'пропущено ${lastImportSkipped.length}: $lastImportSkipped');
       return null;
     } catch (e) {
       return 'Ошибка парсинга JSON: $e';

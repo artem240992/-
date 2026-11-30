@@ -23,6 +23,7 @@ dependencies:
   sqflite: ^2.3.0
   path: ^1.9.0
   archive: ^4.7.1
+  crypto: ^3.0.3
   
   # Пин sqlite3 к 2.x: версия 3.x на сборке качает libsqlite3 с GitHub
   # и падает при проблемах с сетью/сертификатами. Связка 2.x не требует
@@ -37,6 +38,7 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^3.0.0
   flutter_native_splash: ^2.4.0
+  sqflite_common_ffi: ^2.3.0
 
 # ==================== НАСТРОЙКА ИКОНКИ ====================
 flutter_launcher_icons:

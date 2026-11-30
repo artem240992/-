@@ -55,12 +55,10 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
               children: [
                 Text(
                   'Отметьте группы, которым открыт билет. '
-                      'Если не отметить ни одной — билет будет '
-                      'недоступен всем.',
+                  'Если не отметить ни одной — билет будет '
+                  'недоступен всем.',
                   style: TextStyle(
-                      fontSize: 13,
-                      height: 1.4,
-                      color: Color(0xFF64748B)),
+                      fontSize: 13, height: 1.4, color: Color(0xFF64748B)),
                 ),
                 const SizedBox(height: 8),
                 Flexible(
@@ -72,9 +70,7 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
                           value: selected.contains(g),
                           title: Text(g),
                           onChanged: (v) => setDialogState(() {
-                            v == true
-                                ? selected.add(g)
-                                : selected.remove(g);
+                            v == true ? selected.add(g) : selected.remove(g);
                           }),
                         ),
                     ],
@@ -98,9 +94,21 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
     );
 
     if (saved != true) return;
-    final updated = ticket.copyWith(
-        allowedGroups: selected.toList()..sort());
+    final updated = ticket.copyWith(allowedGroups: selected.toList()..sort());
     await DatabaseService.instance.saveTicket(updated);
+
+    // Обновляем in-memory базу: TeacherHome и этот экран читают билеты
+    // именно из AppStorage, а не из SQLite. Без этого карточка билета
+    // показывает старое состояние («Недоступен ни одной группе»),
+    // хотя фильтр у студентов уже работает.
+    final tickets = AppStorage.instance.db.tickets;
+    final idx = tickets.indexWhere((t) => t.id == updated.id);
+    if (idx >= 0) {
+      tickets[idx] = updated;
+    } else {
+      tickets.add(updated);
+    }
+
     if (!mounted) return;
     setState(() {});
 
@@ -119,8 +127,7 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content:
-          Text('Сохранено локально, выгрузка на Диск не удалась: $e'),
+          content: Text('Сохранено локально, выгрузка на Диск не удалась: $e'),
           backgroundColor: Colors.orange,
         ),
       );
@@ -135,35 +142,33 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
       body: tickets.isEmpty
           ? const Center(child: Text('Билетов пока нет'))
           : ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: tickets.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (context, i) {
-          final t = tickets[i];
-          final groups = t.allowedGroups;
-          return Card(
-            child: ListTile(
-              title: Text(t.title,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600)),
-              subtitle: Text(
-                groups.isEmpty
-                    ? 'Недоступен ни одной группе'
-                    : 'Доступен: ${groups.join(", ")}',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: groups.isEmpty
-                      ? const Color(0xFFDC2626)
-                      : const Color(0xFF64748B),
-                ),
-              ),
-              trailing:
-              const Icon(Icons.chevron_right),
-              onTap: () => _editGroups(t),
+              padding: const EdgeInsets.all(16),
+              itemCount: tickets.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final t = tickets[i];
+                final groups = t.allowedGroups;
+                return Card(
+                  child: ListTile(
+                    title: Text(t.title,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      groups.isEmpty
+                          ? 'Недоступен ни одной группе'
+                          : 'Доступен: ${groups.join(", ")}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: groups.isEmpty
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _editGroups(t),
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
     );
   }
 }

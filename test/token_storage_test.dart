@@ -1,17 +1,20 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:exam_app/services/token_storage.dart';
 
 /// Подменяет платформенное защищённое хранилище обычной картой.
-/// В тестах нет Keychain/DPAPI, а подписи методов берутся
-/// из flutter_secure_storage_platform_interface.
+/// В 9.2.x класс FlutterSecureStoragePlatform живёт в пакете
+/// flutter_secure_storage_platform_interface и из главного пакета
+/// не реэкспортируется — поэтому нужен явный импорт.
 class _FakeSecureStorage extends FlutterSecureStoragePlatform {
   final map = <String, String>{};
 
   @override
-  Future<String?> read({required String key, required Map<String, String> options}) async =>
+  Future<String?> read(
+      {required String key, required Map<String, String> options}) async =>
       map[key];
 
   @override
@@ -28,7 +31,8 @@ class _FakeSecureStorage extends FlutterSecureStoragePlatform {
   }
 
   @override
-  Future<void> delete({required String key, required Map<String, String> options}) async {
+  Future<void> delete(
+      {required String key, required Map<String, String> options}) async {
     map.remove(key);
   }
 
@@ -40,7 +44,8 @@ class _FakeSecureStorage extends FlutterSecureStoragePlatform {
       map.containsKey(key);
 
   @override
-  Future<Map<String, String>> readAll({required Map<String, String> options}) async =>
+  Future<Map<String, String>> readAll(
+      {required Map<String, String> options}) async =>
       Map.of(map);
 
   @override
@@ -93,7 +98,6 @@ void main() {
     });
 
     test('save убирает остаток из SharedPreferences', () async {
-      // Симулируем: старое значение успело попасть в SP.
       final sp = await SharedPreferences.getInstance();
       await sp.setString('yandex_oauth_token', 'stale_token');
 
@@ -120,26 +124,28 @@ void main() {
 
   group('Миграция из SharedPreferences', () {
     test('старый токен переносится в secure storage', () async {
-      SharedPreferences.setMockInitialValues({'yandex_oauth_token': 'old_token'});
+      SharedPreferences.setMockInitialValues(
+          {'yandex_oauth_token': 'old_token'});
 
       expect(await TokenStorage.read(), 'old_token');
 
-      // Перенос: в secure storage появился, в SP исчез.
       expect(secure.map['yandex_oauth_token'], 'old_token');
       final sp = await SharedPreferences.getInstance();
       expect(await sp.getString('yandex_oauth_token'), isNull);
     });
 
-    test('миграция идемпотентна: второй read берёт из secure storage', () async {
-      SharedPreferences.setMockInitialValues({'yandex_oauth_token': 'old_token'});
+    test('миграция идемпотентна: второй read берёт из secure storage',
+            () async {
+          SharedPreferences.setMockInitialValues(
+              {'yandex_oauth_token': 'old_token'});
 
-      expect(await TokenStorage.read(), 'old_token');
-      expect(await TokenStorage.read(), 'old_token');
+          expect(await TokenStorage.read(), 'old_token');
+          expect(await TokenStorage.read(), 'old_token');
 
-      final sp = await SharedPreferences.getInstance();
-      expect(await sp.getString('yandex_oauth_token'), isNull,
-          reason: 'повторный read не должен ломаться на пустом SP');
-    });
+          final sp = await SharedPreferences.getInstance();
+          expect(await sp.getString('yandex_oauth_token'), isNull,
+              reason: 'повторный read не должен ломаться на пустом SP');
+        });
 
     test('пустое значение в SP не считается токеном', () async {
       SharedPreferences.setMockInitialValues({'yandex_oauth_token': '   '});
@@ -149,7 +155,8 @@ void main() {
     });
 
     test('миграция обрезает пробелы вокруг старого токена', () async {
-      SharedPreferences.setMockInitialValues({'yandex_oauth_token': ' padded '});
+      SharedPreferences.setMockInitialValues(
+          {'yandex_oauth_token': ' padded '});
 
       expect(await TokenStorage.read(), 'padded');
     });

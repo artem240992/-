@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/database_service.dart';
+import '../services/export_service.dart';
 import '../services/public_sync_service.dart';
 import '../storage.dart';
 import '../utils.dart';
@@ -105,6 +106,16 @@ class _StudentHomeState extends State<StudentHome> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _exportResults() async {
+    final user = AppStorage.instance.currentUser!;
+    final err = await ExportService.exportStudentResults(user);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: err == null ? Colors.green : Colors.red,
+      content: Text(err ?? 'Результаты выгружены в JSON-файл'),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = AppStorage.instance.currentUser!;
@@ -133,6 +144,11 @@ class _StudentHomeState extends State<StudentHome> {
                 : const Icon(Icons.cloud_download),
             tooltip: 'Обновить данные',
             onPressed: _syncing ? null : _syncData,
+          ),
+          IconButton(
+            icon: const Icon(Icons.file_download_outlined),
+            tooltip: 'Выгрузить результаты',
+            onPressed: _exportResults,
           ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
