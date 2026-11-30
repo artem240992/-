@@ -7,21 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 import 'utils.dart';
 
-/// Регистрационный код преподавателя: одноразовый, выдаётся администратором.
-class TeacherCode {
-  final String code;
-  final bool used;
-  final String usedBy;
-  final DateTime createdAt;
-
-  const TeacherCode({
-    required this.code,
-    this.used = false,
-    this.usedBy = '',
-    required this.createdAt,
-  });
-
-  /// Код доступа к ссылке на папку Диска. Выдаётся администратором.
+/// Код доступа к ссылке на папку Диска. Выдаётся администратором.
 /// Бессрочный (expiresAt == null) или с датой окончания.
 /// Может быть привязан к конкретной ссылке (allowedUrl).
 class AccessCode {
@@ -69,6 +55,19 @@ class AccessCode {
   );
 }
 
+/// Регистрационный код преподавателя: одноразовый, выдаётся администратором.
+class TeacherCode {
+  final String code;
+  final bool used;
+  final String usedBy;
+  final DateTime createdAt;
+
+  const TeacherCode({
+    required this.code,
+    this.used = false,
+    this.usedBy = '',
+    required this.createdAt,
+  });
 
   Map<String, dynamic> toJson() => {
     'code': code,
@@ -266,7 +265,7 @@ class AppStorage extends ChangeNotifier {
     }
   }
 
-    // ==================== КОДЫ ДОСТУПА К ССЫЛКЕ ====================
+  // ==================== КОДЫ ДОСТУПА К ССЫЛКЕ ====================
 
   Future<void> _loadAccessCodes() async {
     _accessCodes.clear();
@@ -318,7 +317,7 @@ class AppStorage extends ChangeNotifier {
   bool isAccessCodeValid(String input, String url) {
     final c = input.trim().toUpperCase();
     return _accessCodes.any((a) =>
-        a.code == c && !a.revoked && a.isValidForUrl(url));
+    a.code == c && !a.revoked && a.isValidForUrl(url));
   }
 
   /// Отзывает код: перестаёт действовать сразу локально,
@@ -358,7 +357,6 @@ class AppStorage extends ChangeNotifier {
       notifyListeners();
     }
   }
-
 
   // ==================== АККАУНТЫ ====================
 

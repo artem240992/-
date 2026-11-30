@@ -37,12 +37,35 @@ class Ticket {
   final String title;
   final List<Question> questions;
 
-  const Ticket({required this.id, required this.title, required this.questions});
+  /// Группы, которым открыт билет. Пустой список —
+  /// билет недоступен ни одной группе.
+  final List<String> allowedGroups;
+
+  const Ticket({
+    required this.id,
+    required this.title,
+    required this.questions,
+    this.allowedGroups = const [],
+  });
+
+  Ticket copyWith({
+    String? id,
+    String? title,
+    List<Question>? questions,
+    List<String>? allowedGroups,
+  }) =>
+      Ticket(
+        id: id ?? this.id,
+        title: title ?? this.title,
+        questions: questions ?? this.questions,
+        allowedGroups: allowedGroups ?? this.allowedGroups,
+      );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
     'questions': questions.map((q) => q.toJson()).toList(),
+    'allowed_groups': allowedGroups,
   };
 
   factory Ticket.fromJson(Map<String, dynamic> j) => Ticket(
@@ -51,6 +74,10 @@ class Ticket {
     questions: (j['questions'] as List)
         .map((e) => Question.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
+    allowedGroups: (j['allowed_groups'] as List?)
+        ?.map((e) => e.toString())
+        .toList() ??
+        const [],
   );
 }
 
@@ -61,7 +88,7 @@ class Student {
   final String name;
   final String group;
   final String role;
-  final bool isPro; // <--- НОВОЕ ПОЛЕ
+  final bool isPro;
 
   const Student({
     required this.id,
@@ -74,6 +101,7 @@ class Student {
   });
 
   bool get isTeacher => role == 'teacher';
+  bool get isAdmin => role == 'admin';
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -169,16 +197,25 @@ class AppDatabase {
         .map((e) => Ticket.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     results: (j['results'] as List)
-        .map((e) => ExamResult.fromJson(Map<String, dynamic>.from(e as Map)))
+        .map(
+            (e) => ExamResult.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
   );
 
   factory AppDatabase.seed() => AppDatabase(
     students: [
       const Student(
-        id: 'teacher',
+        id: 'admin',
         login: 'admin',
         password: 'admin',
+        name: 'Администратор системы',
+        group: '—',
+        role: 'admin',
+      ),
+      const Student(
+        id: 'teacher',
+        login: 'teacher',
+        password: 'teacher',
         name: 'Преподаватель',
         group: '—',
         role: 'teacher',
@@ -193,11 +230,29 @@ class AppDatabase {
       ),
     ],
     tickets: [
-      const Ticket(id: 't1', title: 'Билет 1. Основы информатики', questions: [
-        Question(text: 'Сколько бит содержится в одном байте?', options: ['4', '8', '16', '1024'], correct: 1, hint: '1 байт = 8 бит.'),
-        Question(text: 'Какое устройство является устройством ввода?', options: ['Монитор', 'Принтер', 'Клавиатура', 'Колонки'], correct: 2),
-        Question(text: 'Что такое файл?', options: ['Программа для работы с текстом', 'Поименованная область на носителе', 'Устройство хранения', 'Раздел оперативной памяти'], correct: 1),
-      ]),
+      const Ticket(
+          id: 't1',
+          title: 'Билет 1. Основы информатики',
+          questions: [
+            Question(
+                text: 'Сколько бит содержится в одном байте?',
+                options: ['4', '8', '16', '1024'],
+                correct: 1,
+                hint: '1 байт = 8 бит.'),
+            Question(
+                text: 'Какое устройство является устройством ввода?',
+                options: ['Монитор', 'Принтер', 'Клавиатура', 'Колонки'],
+                correct: 2),
+            Question(
+                text: 'Что такое файл?',
+                options: [
+                  'Программа для работы с текстом',
+                  'Поименованная область на носителе',
+                  'Устройство хранения',
+                  'Раздел оперативной памяти'
+                ],
+                correct: 1),
+          ]),
     ],
     results: [],
   );

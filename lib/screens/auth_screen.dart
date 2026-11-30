@@ -53,7 +53,7 @@ class _AuthScreenState extends State<AuthScreen> {
             children: [
               const Text(
                 'Вставьте ссылку на публичную папку Яндекс Диска '
-                    '(или код доступа):',
+                '(или код доступа):',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -90,7 +90,7 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       final stats = await PublicSyncService.syncFromPublicUrl(url);
       if (url != PublicSyncService.encodedDefault) {
-        await SyncSettings.setUrl(url);
+        await SyncSettings.saveUrl(url);
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -99,7 +99,7 @@ class _AuthScreenState extends State<AuthScreen> {
             'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}',
           ),
           backgroundColor:
-          (stats.tickets + stats.students) > 0 ? Colors.green : null,
+              (stats.tickets + stats.students) > 0 ? Colors.green : null,
         ),
       );
     } catch (e) {
@@ -233,8 +233,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         decoration: BoxDecoration(
                           color: const Color(0xFFF1F4F8),
                           borderRadius: BorderRadius.circular(13),
-                          border:
-                          Border.all(color: const Color(0xFFE6E9EF)),
+                          border: Border.all(color: const Color(0xFFE6E9EF)),
                         ),
                         child: Row(
                           children: [
@@ -275,9 +274,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 8),
                             const Text(
                               'Введите код, выданный администратором. '
-                                  'Код одноразовый: после успешной регистрации '
-                                  'он помечается использованным и удаляется '
-                                  'из публичной папки.',
+                              'Код одноразовый: после успешной регистрации '
+                              'он помечается использованным и удаляется '
+                              'из публичной папки.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
@@ -326,7 +325,6 @@ class _AuthScreenState extends State<AuthScreen> {
                           ],
                         ),
                       ),
-
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         Text(
@@ -335,17 +333,16 @@ class _AuthScreenState extends State<AuthScreen> {
                               color: theme.colorScheme.error, fontSize: 13),
                         ),
                       ],
-
                       const SizedBox(height: 18),
                       FilledButton(
                         onPressed: _busy ? null : _submit,
                         child: _busy
                             ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2.4, color: Colors.white),
-                        )
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.4, color: Colors.white),
+                              )
                             : Text(_isLogin ? 'Войти' : 'Зарегистрироваться'),
                       ),
                     ],
@@ -355,13 +352,13 @@ class _AuthScreenState extends State<AuthScreen> {
                       onPressed: _syncing ? null : _syncFromDisk,
                       icon: _syncing
                           ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : const Icon(Icons.cloud_download_outlined),
                       label:
-                      Text(_syncing ? 'Обновление...' : 'Обновить данные'),
+                          Text(_syncing ? 'Обновление...' : 'Обновить данные'),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
                         foregroundColor: const Color(0xFF1976D2),
@@ -382,8 +379,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                       child: Text(
                         'Демо-доступ\n'
-                            'Студент: student / 1234\n'
-                            'Преподаватель: admin / admin',
+                        'Студент: student / 1234\n'
+                        'Преподаватель: admin / admin',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: const Color(0xFF64748B),
@@ -397,7 +394,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 10),
                     Text(
                       'Версия: $kAppVersion\n'
-                          'Дата релиза: $kReleaseDate\n',
+                      'Дата релиза: $kReleaseDate\n',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 11,
@@ -416,13 +413,13 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _field(
-      TextEditingController ctrl,
-      String label,
-      String hint, {
-        bool obscure = false,
-        TextInputAction textInputAction = TextInputAction.next,
-        ValueChanged<String>? onSubmitted,
-      }) {
+    TextEditingController ctrl,
+    String label,
+    String hint, {
+    bool obscure = false,
+    TextInputAction textInputAction = TextInputAction.next,
+    ValueChanged<String>? onSubmitted,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -444,7 +441,7 @@ class _AuthScreenState extends State<AuthScreen> {
           autocorrect: false,
           decoration: InputDecoration(hintText: hint),
           validator: (v) =>
-          (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
+              (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
         ),
       ],
     );
@@ -473,11 +470,11 @@ class _SegButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             boxShadow: active
                 ? [
-              const BoxShadow(
-                  color: Color(0x1F0F172A),
-                  blurRadius: 4,
-                  offset: Offset(0, 1))
-            ]
+                    const BoxShadow(
+                        color: Color(0x1F0F172A),
+                        blurRadius: 4,
+                        offset: Offset(0, 1))
+                  ]
                 : null,
           ),
           alignment: Alignment.center,

@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../services/connection_settings.dart';
 import '../services/sync_settings.dart';
+import '../services/token_storage.dart';
 import '../storage.dart';
-import '../services/yandex_disk_service.dart';
 import 'teacher_codes_screen.dart';
 import 'access_codes_screen.dart';
 import 'teachers_list_screen.dart';
@@ -15,7 +20,13 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _urlCtrl = TextEditingController();
+  final _tokenCtrl = TextEditingController();
+  final _clientIdCtrl = TextEditingController();
+  final _defaultUrlCtrl = TextEditingController();
   bool _loading = true;
+  bool _hasToken = false;
+  bool _hasClientId = false;
+  bool _hasDefaultUrl = false;
 
   @override
   void initState() {
@@ -26,16 +37,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _urlCtrl.dispose();
+    _tokenCtrl.dispose();
+    _clientIdCtrl.dispose();
+    _defaultUrlCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     final url = await SyncSettings.getUrl();
     _urlCtrl.text = url ?? '';
-    setState(() => _loading = false);
+    final token = await TokenStorage.read();
+    final clientId = await ConnectionSettings.getClientId();
+    final defaultUrl = await ConnectionSettings.getDefaultUrl();
+    if (!mounted) return;
+    setState(() {
+      _hasToken = token != null;
+      _hasClientId = clientId != null;
+      _hasDefaultUrl = defaultUrl != null;
+      if (clientId != null) _clientIdCtrl.text = clientId;
+      if (defaultUrl != null) _defaultUrlCtrl.text = defaultUrl;
+      _loading = false;
+    });
   }
 
-  /// Сохранение ссылки теперь требует код доступа, выданный администратором.
+  /// Сохранение ссылки. Администратор меняет её без кода доступа,
+  /// остальным требуется код, выданный администратором.
   Future<void> _save() async {
     final url = _urlCtrl.text.trim();
     if (url.isEmpty) {
@@ -45,6 +71,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
+    final user = AppStorage.instance.currentUser;
+    final isAdmin = user?.role == 'admin';
+
+    // ---------- АДМИН: сохранение без кода ----------
+    if (isAdmin) {
+      await SyncSettings.saveUrl(url);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ссылка обновлена'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+      return;
+    }
+
+    // ---------- ОСТАЛЬНЫЕ: подтверждение кодом доступа ----------
     final code = await showDialog<String>(
       context: context,
       builder: (ctx) {
@@ -105,6 +149,157 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.pop(context);
   }
 
+  // ==================== ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ====================
+
+  Future<void> _saveClientId() async {
+    final id = _clientIdCtrl.text.trim();
+    if (id.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Введите ClientID')),
+      );
+      return;
+    }
+    await ConnectionSettings.saveClientId(id);
+    if (!mounted) return;
+    setState(() => _hasClientId = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('ClientID сохранён'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  /// Открывает страницу авторизации Яндекса в браузере.
+  /// Пользователь разрешает доступ — и на странице появляется токен,
+  /// который он копирует и вставляет в поле ниже. Можно вставить и всю
+  /// строку редиректа целиком — токен извлечётся автоматически.
+  Future<void> _openAuthorizePage() async {
+    final url = await ConnectionSettings.buildAuthorizeUrl();
+    if (url == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Сначала введите и сохраните ClientID'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    final uri = Uri.parse(url);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось открыть браузер. Ссылка: $url'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveToken() async {
+    var token = _tokenCtrl.text.trim();
+    if (token.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Вставьте OAuth-токен')),
+      );
+      return;
+    }
+
+    // Если вставлена вся строка редиректа целиком — извлекаем токен
+    // из access_token=... автоматически.
+    final m = RegExp(r'access_token=([^&\s#]+)').firstMatch(token);
+    if (m != null) token = m.group(1)!;
+    token = Uri.decodeComponent(token);
+
+    setState(() => _loading = true);
+    final ok = await _checkToken(token);
+    if (!mounted) return;
+    setState(() => _loading = false);
+
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Токен не принят Яндексом. Проверьте его целиком'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    await TokenStorage.save(token);
+    if (!mounted) return;
+    setState(() {
+      _hasToken = true;
+      _tokenCtrl.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Токен сохранён'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  /// Проверка токена запросом к API Диска.
+  Future<bool> _checkToken(String token) async {
+    try {
+      final resp = await http.get(
+        Uri.parse('https://cloud-api.yandex.net/v1/disk'),
+        headers: {'Authorization': 'OAuth $token'},
+      ).timeout(const Duration(seconds: 15));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _clearToken() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить токен?'),
+        content: const Text(
+            'Выгрузка кодов и результатов на Диск перестанет работать, '
+                'пока не будет сохранён новый токен.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить',
+                style: TextStyle(color: Color(0xFFDC2626))),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await TokenStorage.clear();
+    if (!mounted) return;
+    setState(() => _hasToken = false);
+  }
+
+  Future<void> _saveDefaultUrl() async {
+    final url = _defaultUrlCtrl.text.trim();
+    if (url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Введите ссылку на папку')),
+      );
+      return;
+    }
+    await ConnectionSettings.saveDefaultUrl(url);
+    if (!mounted) return;
+    setState(() => _hasDefaultUrl = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Ссылка по умолчанию сохранена'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+
+  // ==================== BUILD ====================
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -112,8 +307,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     final user = AppStorage.instance.currentUser;
     final isTeacher = user?.isTeacher ?? false;
-    // Админский блок: только администратор.
     final isAdmin = user?.role == 'admin';
+    final canManageTeacherCodes = isAdmin || isTeacher;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки')),
@@ -125,11 +320,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Опубликованная (общедоступная) ссылка на папку, где лежат файлы '
-                'билетов и студентов в формате JSON. Подключение возможно '
-                'только по коду доступа, выданному администратором.',
-            style: TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+          Text(
+            isAdmin
+                ? 'Опубликованная (общедоступная) ссылка на папку, где лежат '
+                'файлы билетов и студентов в формате JSON. Как '
+                'администратору, вам доступно изменение ссылки без кода '
+                'доступа.'
+                : 'Опубликованная (общедоступная) ссылка на папку, где лежат '
+                'файлы билетов и студентов в формате JSON. Подключение '
+                'возможно только по коду доступа, выданному '
+                'администратором.',
+            style: const TextStyle(
+                fontSize: 13, color: Color(0xFF64748B), height: 1.5),
           ),
           const SizedBox(height: 14),
           TextField(
@@ -147,7 +349,133 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text('Сохранить'),
           ),
 
-          if (isTeacher) ...[
+          if (isAdmin) ...[
+            // ---------- ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ----------
+            const SizedBox(height: 24),
+            const Divider(color: Color(0xFFE6E9EF)),
+            const SizedBox(height: 8),
+            const Text(
+              'Подключение к Яндексу',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Настройка выполняется один раз и хранится на устройстве.',
+              style: TextStyle(
+                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+            ),
+            const SizedBox(height: 12),
+
+            // Шаг 1: ClientID
+            const Text('1. ClientID приложения',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              _hasClientId
+                  ? 'Сохранён. Можно получить токен (шаг 2).'
+                  : 'Создайте приложение на oauth.yandex.ru (платформа '
+                  '«Веб-сервисы», доступы cloud_api:disk.read и '
+                  'cloud_api:disk.write) и вставьте его ClientID.',
+              style: const TextStyle(
+                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _clientIdCtrl,
+              maxLines: 1,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(hintText: 'ClientID'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _saveClientId,
+              icon: const Icon(Icons.fingerprint),
+              label: const Text('Сохранить ClientID'),
+            ),
+
+            // Шаг 2: получение токена
+            const SizedBox(height: 16),
+            const Text('2. OAuth-токен',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              _hasToken
+                  ? 'Токен сохранён. Выгрузка кодов и результатов работает.'
+                  : 'Нажмите кнопку ниже — откроется страница Яндекса. '
+                  'Нажмите «Разрешить», скопируйте показанный токен '
+                  '(y0_AgAAAA...) — или всю адресную строку целиком — '
+                  'и вставьте в поле.',
+              style: const TextStyle(
+                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _openAuthorizePage,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Открыть страницу авторизации'),
+            ),
+            if (!_hasToken) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _tokenCtrl,
+                maxLines: 1,
+                autocorrect: false,
+                enableSuggestions: false,
+                obscureText: true,
+                decoration: const InputDecoration(hintText: 'y0_AgAAAA...'),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _saveToken,
+                icon: const Icon(Icons.vpn_key_outlined),
+                label: const Text('Сохранить токен'),
+              ),
+            ],
+            if (_hasToken)
+              OutlinedButton.icon(
+                onPressed: _clearToken,
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Удалить токен'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFDC2626),
+                  side: const BorderSide(color: Color(0xFFFECACA)),
+                  backgroundColor: const Color(0xFFFEF2F2),
+                ),
+              ),
+
+            // Шаг 3: ссылка на папку по умолчанию
+            const SizedBox(height: 16),
+            const Text('3. Ссылка на папку по умолчанию',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              _hasDefaultUrl
+                  ? 'Сохранена. Все новые устройства синхронизируются '
+                  'с этой папкой без ручного ввода.'
+                  : 'Эту папку приложение будет использовать при синхронизации, '
+                  'пока пользователь не подключил свою.',
+              style: const TextStyle(
+                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _defaultUrlCtrl,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(
+                hintText: 'https://disk.yandex.ru/d/xxxxxxxx',
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _saveDefaultUrl,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Сохранить ссылку по умолчанию'),
+            ),
+          ],
+
+          if (canManageTeacherCodes) ...[
             const SizedBox(height: 24),
             const Divider(color: Color(0xFFE6E9EF)),
             const SizedBox(height: 8),

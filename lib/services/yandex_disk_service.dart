@@ -17,6 +17,11 @@ class YandexDiskService {
   /// TCH_XXXX_XXXX.ecod.
   static const String codesFolder = '/exam_data/code';
 
+  /// Папка билетов: файлы вида ticket_<id>.json с полем allowed_groups.
+  /// Выгружаются из экрана «Доступ билетов к группам», чтобы настройки
+  /// доступа распространялись на все устройства.
+  static const String ticketsFolder = '/exam_data/tickets';
+
   Future<void> uploadResult({
     required ExamResult result,
     required Ticket ticket,
@@ -46,6 +51,59 @@ class YandexDiskService {
     } on DioError catch (e) {
       print('DISK STATUS: ${e.response?.statusCode}');
       print('DISK BODY: ${e.response?.data}');
+      rethrow;
+    }
+  }
+
+  /// Выгружает билет вместе с настройкой доступа групп.
+  /// Вызывается из экрана «Доступ билетов к группам» при сохранении.
+  Future<void> uploadTicket(Ticket ticket) async {
+    final token = await TokenStorage.getToken();
+    if (token == null) throw Exception('Требуется авторизация в Яндексе');
+
+    await _ensureFolderExists(token, ticketsFolder);
+
+    final api = YandexDiskApi(_baseUrl, token);
+    final jsonString = const JsonEncoder.withIndent('  ')
+        .convert(ticket.toJson());
+    final bytes = utf8.encode(jsonString);
+
+    final fileName = 'ticket_${ticket.id}.json';
+    final path = '$ticketsFolder/$fileName';
+
+    try {
+      await api.uploadDiskResource(
+        path: path,
+        binaryData: bytes,
+        overwrite: true,
+      );
+      print('DISK TICKET UPLOAD OK: $path');
+    } on DioError catch (e) {
+      print('DISK TICKET STATUS: ${e.response?.statusCode}');
+      print('DISK TICKET BODY: ${e.response?.data}');
+      rethrow;
+    }
+  }
+
+  /// Удаляет файл билета с Диска (при удалении билета преподавателем).
+  /// Без токена тихо ничего не делает.
+  Future<void> deleteTicket(String ticketId) async {
+    final token = await TokenStorage.getToken();
+    if (token == null) return;
+
+    final path = '$ticketsFolder/ticket_$ticketId.json';
+    final dio = Dio(BaseOptions(
+      baseUrl: _baseUrl,
+      headers: {'Authorization': 'OAuth $token'},
+    ));
+    try {
+      await dio.delete('/v1/disk/resources', queryParameters: {
+        'path': path,
+        'permanently': 'true',
+      });
+      print('DISK TICKET DELETE OK: $path');
+    } on DioError catch (e) {
+      if (e.response?.statusCode == 404) return;
       rethrow;
     }
   }
@@ -161,7 +219,7 @@ class YandexDiskService {
     };
   }
 
-    /// Выгружает код доступа в /exam_data/code файлом вида ACC_XXXX_XXXX.acod.
+  /// Выгружает код доступа в /exam_data/code файлом вида ACC_XXXX_XXXX.acod.
   Future<void> uploadAccessCode(AccessCode code) async {
     final token = await TokenStorage.getToken();
     if (token == null) throw Exception('Требуется авторизация в Яндексе');
@@ -213,5 +271,4 @@ class YandexDiskService {
       rethrow;
     }
   }
-
 }

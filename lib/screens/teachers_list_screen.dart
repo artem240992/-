@@ -11,8 +11,9 @@ class TeachersListScreen extends StatefulWidget {
 }
 
 class _TeachersListScreenState extends State<TeachersListScreen> {
-  List _teachers() =>
-      AppStorage.instance.db.students.where((s) => s.isTeacher).toList();
+  List _teachers() => AppStorage.instance.db.students
+      .where((s) => s.isTeacher || s.isAdmin)
+      .toList();
 
   Future<void> _remove(s) async {
     final ok = await showDialog<bool>(
@@ -56,8 +57,8 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
               itemBuilder: (ctx, i) {
                 final t = teachers[i];
                 return Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -79,8 +80,7 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
                                     fontWeight: FontWeight.w600)),
                             Text('Логин: ${t.login}',
                                 style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: Color(0xFF64748B))),
+                                    fontSize: 12.5, color: Color(0xFF64748B))),
                           ],
                         ),
                       ),

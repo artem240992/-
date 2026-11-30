@@ -4,6 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Хранит ссылку на опубликованную папку Яндекс.Диска с данными.
 /// Ссылка по умолчанию зашита в код в обфусцированном виде (XOR + Base64),
 /// чтобы её нельзя было найти простым поиском по файлам APK.
+///
+/// Пользовательская ссылка хранится «как есть»: это может быть и обычная
+/// ссылка https://disk.yandex.ru/d/... (админский сценарий без кодов),
+/// и зашифрованный код — PublicSyncService._decodeLink различает их сам.
 class SyncSettings {
   static const _key = 'sync_public_url';
 
@@ -20,7 +24,7 @@ class SyncSettings {
     final xored = base64.decode(enc);
     final bytes = List<int>.generate(
       xored.length,
-      (i) => xored[i] ^ k[i % k.length],
+          (i) => xored[i] ^ k[i % k.length],
     );
     return utf8.decode(bytes);
   }
@@ -33,16 +37,18 @@ class SyncSettings {
     return url;
   }
 
-  static Future<void> setUrl(String url) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('sync_url', url);
-  }
-
-  /// Задаёт пользовательскую ссылку. Чтобы вернуть ссылку по умолчанию —
-  /// вызовите clearUrl() (или оставьте в настройках пустое поле).
+  /// Задаёт пользовательскую ссылку. Пустая строка (после обрезки) —
+  /// то же самое, что clearUrl: возвращается ссылка по умолчанию.
+  /// Чтобы вернуть ссылку по умолчанию — вызовите clearUrl()
+  /// (или оставьте в настройках пустое поле).
   static Future<void> saveUrl(String url) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key, url.trim());
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      await prefs.remove(_key);
+    } else {
+      await prefs.setString(_key, trimmed);
+    }
   }
 
   static Future<void> clearUrl() async {

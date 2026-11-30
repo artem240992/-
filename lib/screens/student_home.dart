@@ -35,7 +35,17 @@ class _StudentHomeState extends State<StudentHome> {
 
   Future<void> _loadTickets() async {
     try {
-      final list = await DatabaseService.instance.loadTickets();
+      var list = await DatabaseService.instance.loadTickets();
+      // Показываем только билеты, открытые группе студента.
+      // Пустой allowedGroups — билет недоступен ни одной группе.
+      final group = AppStorage.instance.currentUser?.group ?? '';
+      if (group.isNotEmpty) {
+        list = list
+            .where((t) => t.allowedGroups.contains(group))
+            .toList();
+      } else {
+        list = const [];
+      }
       if (!mounted) return;
       setState(() => _tickets = list);
     } catch (_) {}
@@ -117,9 +127,9 @@ class _StudentHomeState extends State<StudentHome> {
           IconButton(
             icon: _syncing
                 ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2))
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.cloud_download),
             tooltip: 'Обновить данные',
             onPressed: _syncing ? null : _syncData,
@@ -182,8 +192,8 @@ class _TicketsTab extends StatelessWidget {
     final avg = results.isEmpty
         ? 0
         : (results.map((r) => r.percent).reduce((a, b) => a + b) /
-                results.length)
-            .round();
+        results.length)
+        .round();
 
     if (tickets.isEmpty) {
       return ListView(
@@ -192,7 +202,7 @@ class _TicketsTab extends StatelessWidget {
           SizedBox(height: 80),
           Center(
             child: Text(
-              '📭\n\nБилетов пока нет.\nНажмите ⛅ вверху, чтобы загрузить их с сервера.',
+              '📭\n\nДоступных билетов пока нет.\nНажмите ⛅ вверху, чтобы загрузить их с сервера.',
               textAlign: TextAlign.center,
               style: TextStyle(
                   color: Color(0xFF64748B), fontSize: 14, height: 1.5),
@@ -297,7 +307,7 @@ class _TicketTile extends StatelessWidget {
                         ticket.questions.isEmpty
                             ? 'Нет вопросов — обратитесь к преподавателю'
                             : '${ticket.questions.length} вопросов · ${kTimeLimit ~/ 60} мин'
-                                '${b != null ? ' · лучший: ${b.percent}%' : ''}',
+                            '${b != null ? ' · лучший: ${b.percent}%' : ''}',
                         style: TextStyle(
                           fontSize: 12,
                           color: ticket.questions.isEmpty
@@ -347,10 +357,10 @@ class _StatusBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+      BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
       child: Text(text,
           style:
-              TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
+          TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg)),
     );
   }
 }
@@ -375,11 +385,11 @@ class _StatCard extends StatelessWidget {
           children: [
             Text(value,
                 style:
-                    const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
             const SizedBox(height: 2),
             Text(label,
                 style:
-                    const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
           ],
         ),
       ),
@@ -522,8 +532,8 @@ class _ProfileTab extends StatelessWidget {
     final avg = results.isEmpty
         ? 0
         : (results.map((r) => r.percent).reduce((a, b) => a + b) /
-                results.length)
-            .round();
+        results.length)
+        .round();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
@@ -575,7 +585,7 @@ class _ProfileTab extends StatelessWidget {
               Text(
                 'Логин: ${user.login}',
                 style:
-                    const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
               ),
             ],
           ),
@@ -602,8 +612,8 @@ class _ProfileTab extends StatelessWidget {
           ),
           child: const Text(
             'Тестирование по экзаменационным билетам.\n'
-            'Проходной балл — 60%, на билет даётся 30 секунд на вопрос.\n'
-            'Результаты сохраняются на устройстве.',
+                'Проходной балл — 60%, на билет даётся 30 секунд на вопрос.\n'
+                'Результаты сохраняются на устройстве.',
             style: TextStyle(
                 fontSize: 13.5, color: Color(0xFF64748B), height: 1.6),
           ),
@@ -619,7 +629,7 @@ class _ProfileTab extends StatelessWidget {
             side: const BorderSide(color: Color(0xFFFECACA)),
             backgroundColor: const Color(0xFFFEF2F2),
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
       ],
