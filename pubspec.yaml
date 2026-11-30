@@ -43,9 +43,9 @@ flutter_launcher_icons:
 # ==================== НАСТРОЙКА НАТИВНОЙ ЗАСТАВКИ ====================
 flutter_native_splash:
   color: "#F4F5F7" # Цвет фона (совпадает с цветом приложения)
-  image: "assets/splash.png"
+  image: "assets/icon/app_icon.png"
   android_12:
-    image: "assets/splash.png"
+    image: "assets/icon/app_icon.png"
     color: "#F4F5F7"
 
 flutter:
