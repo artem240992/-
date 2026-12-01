@@ -7,7 +7,9 @@ import '../models.dart';
 import '../services/database_service.dart';
 import '../services/yandex_disk_service.dart';
 import '../services/sync_settings.dart';
+import '../services/json_validator.dart';
 import '../storage.dart';
+import 'connection_settings.dart';
 
 /// Синхронизация из публичной папки Яндекс Диска.
 ///
@@ -16,9 +18,15 @@ import '../storage.dart';
 /// зашифрованный (XOR + Base64) JSON с полями кода. Загрузка кодов на Диск —
 /// publishTeacherCode(), через YandexDiskService с общим OAuth-токеном
 /// (TokenStorage), как у выгрузки результатов.
+/// Файлы кодов доступа: *.acod — тем же форматом, применяются через
+/// mergeRemoteAccessCode (отзыв распространяется, «оживить» нельзя).
 /// Использованный код удаляется из публичной папки: при регистрации
 /// сразу (deleteTeacherCodeRemote в экране регистрации) и подстраховкой —
 /// при синхронизации, если пришёл файл со статусом «использован».
+///
+/// Валидация: билеты и студенты перед разбором проверяются
+/// JsonValidator. Битые записи пропускаются с записью в лог —
+/// один кривой файл не прерывает всю синхронизацию.
 class PublicSyncService {
   static const _base = 'https://cloud-api.yandex.net/v1/disk/public/resources';
 
@@ -63,6 +71,16 @@ class PublicSyncService {
     return _decodeLink((saved ?? encodedDefault).trim());
   }
 
+  /// Ссылка по умолчанию: заданная администратором в настройках,
+  /// а если её нет — зашитый резервный код (как раньше).
+  /// Возвращаемое значение передаётся в syncFromPublicUrl, который
+  /// сам расшифровывает и зашифрованный код, и обычную ссылку.
+  static Future<String> resolveDefaultEncoded() async {
+    final saved = await ConnectionSettings.getDefaultUrl();
+    if (saved != null && saved.trim().isNotEmpty) return saved.trim();
+    return encodedDefault;
+  }
+
   /// Точка входа: расшифровывает ссылку и запускает синхронизацию,
   /// превращая сетевые сбои в понятные сообщения.
   static Future<SyncStats> syncFromPublicUrl(String input) async {
@@ -92,6 +110,7 @@ class PublicSyncService {
     var students = 0;
     var results = 0;
     var codes = 0;
+    var accessCodes = 0;
     final newStudents = <Student>[];
     final newTickets = <Ticket>[];
     final pendingResults = <_PendingResult>[];
@@ -141,6 +160,29 @@ class PublicSyncService {
         continue;
       }
 
+      // --- Файлы кодов доступа (.acod) ---
+      if (lowerName.endsWith('.acod')) {
+        final body = await _downloadFile(url, f.path);
+        if (body == null) continue;
+        final decoded = AppStorage.decodeCode(body);
+        if (decoded.isEmpty) {
+          debugPrint('YandexSync: bad acod "${f.name}"');
+          continue;
+        }
+        try {
+          final obj = jsonDecode(decoded);
+          if (obj is Map<String, dynamic>) {
+            await AppStorage.instance
+                .mergeRemoteAccessCode(AccessCode.fromJson(obj));
+            accessCodes++;
+            debugPrint('YandexSync: access code ok "${f.name}"');
+          }
+        } catch (e) {
+          debugPrint('YandexSync: acod parse error "${f.name}": $e');
+        }
+        continue;
+      }
+
       // --- Обычные JSON-файлы ---
       final body = await _downloadFile(url, f.path);
       if (body == null) continue;
@@ -154,8 +196,26 @@ class PublicSyncService {
       }
 
       if (json.containsKey('questions')) {
+        // Валидация билета: битый билет пропускается с причиной,
+        // остальные файлы обрабатываются как прежде.
+        final err = JsonValidator.validateTicketJson(json);
+        if (err != null) {
+          debugPrint('YandexSync: ticket skipped "${f.name}": $err');
+          continue;
+        }
         try {
-          final t = _ticketFromJson(json);
+          Ticket t = _ticketFromJson(json);
+          // В удалённом файле нет поля allowed_groups — это старый JSON
+          // билета. Сохраняем существующие локальные группы, чтобы
+          // синхронизация их не обнуляла.
+          if (!json.containsKey('allowed_groups')) {
+            for (final existing in AppStorage.instance.db.tickets) {
+              if (existing.id == t.id) {
+                t = t.copyWith(allowedGroups: existing.allowedGroups);
+                break;
+              }
+            }
+          }
           await DatabaseService.instance.saveTicket(t);
           newTickets.add(t);
           tickets++;
@@ -164,14 +224,26 @@ class PublicSyncService {
           debugPrint('YandexSync: ticket parse error "${f.name}": $e');
         }
       } else if (json['students'] is List) {
+        // Валидация каждого элемента списка: один кривой студент
+        // больше не уронит весь файл — только сам элемент.
         for (final s in (json['students'] as List)) {
-          if (s is Map<String, dynamic>) {
-            newStudents.add(_studentFromJson(s));
-            students++;
+          if (s is! Map) continue;
+          final sm = Map<String, dynamic>.from(s);
+          final err = JsonValidator.validateStudentJson(sm);
+          if (err != null) {
+            debugPrint('YandexSync: student skipped in "${f.name}": $err');
+            continue;
           }
+          newStudents.add(_studentFromJson(sm));
+          students++;
         }
         debugPrint('YandexSync: students list ok "${f.name}"');
       } else if (json['login'] != null) {
+        final err = JsonValidator.validateStudentJson(json);
+        if (err != null) {
+          debugPrint('YandexSync: student skipped "${f.name}": $err');
+          continue;
+        }
         newStudents.add(_studentFromJson(json));
         students++;
         debugPrint('YandexSync: single student ok "${f.name}"');
@@ -262,9 +334,21 @@ class PublicSyncService {
         tickets: tickets, students: students, results: results, codes: codes);
   }
 
+  /// Выгружает код доступа на Диск через общий сервис.
+  static Future<void> publishAccessCode(AccessCode c) async {
+    await YandexDiskService().uploadAccessCode(c);
+  }
+
+  /// Удаляет файл кода доступа с Диска (при отзыве или удалении).
+  /// Без токена тихо ничего не делает.
+  static Future<void> deleteAccessCodeRemote(String code) async {
+    await YandexDiskService().deleteAccessCode(code);
+  }
+
   /// Загружает файл кода преподавателя на Диск через общий сервис
   /// (тот же токен, что и у выгрузки результатов). Файл ложится
-  /// в /exam_results/TCH_XXXX_XXXX.ecod.
+  /// в /exam_data/code/TCH_XXXX_XXXX.ecod. Неиспользованные коды
+  /// не публикуются — проверка внутри uploadTeacherCode.
   static Future<void> publishTeacherCode(TeacherCode c) async {
     await YandexDiskService().uploadTeacherCode(c);
   }
@@ -336,7 +420,8 @@ class PublicSyncService {
   }
 
   /// Рекурсивный обход публичной папки. Подхватывает файлы из подпапок,
-  /// так что *.ecod, оставшиеся в старой подпапке «code», тоже читаются.
+  /// так что *.ecod и *.acod, оставшиеся в старой подпапке «code»,
+  /// тоже читаются.
   static Future<void> _walk(
       String publicKey, String path, List<_RemoteFile> out, int depth) async {
     if (depth > 5) return;
@@ -370,7 +455,8 @@ class PublicSyncService {
       if (type == 'dir') {
         await _walk(publicKey, itemPath, out, depth + 1);
       } else if (name.toLowerCase().endsWith('.json') ||
-          name.toLowerCase().endsWith('.ecod')) {
+          name.toLowerCase().endsWith('.ecod') ||
+          name.toLowerCase().endsWith('.acod')) {
         out.add(_RemoteFile(name: name, path: itemPath));
       }
     }
@@ -433,6 +519,10 @@ class PublicSyncService {
           .toString(),
       title: data['title'] as String? ?? 'Билет',
       questions: questions,
+      allowedGroups: (data['allowed_groups'] as List?)
+          ?.map((e) => e.toString())
+          .toList() ??
+          const [],
     );
   }
 }

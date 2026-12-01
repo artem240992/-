@@ -1,12 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'models.dart';
 import 'screens/auth_screen.dart';
 import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
 import 'storage.dart';
-import 'dart:io';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,8 +19,8 @@ Future<void> main() async {
     databaseFactory = databaseFactoryFfi;
   }
 
-  // Инициализация SDK происходит автоматически через AndroidManifest.xml
-  // Ручной вызов initialize() больше не нужен
+  // Инициализация SDK происходит автоматически через AndroidManifest.xml.
+  // Ручной вызов initialize() больше не нужен.
 
   await AppStorage.instance.load();
   runApp(const ExamApp());
@@ -38,7 +39,7 @@ class ExamApp extends StatelessWidget {
         valueListenable: AppStorage.instance.currentUserNotifier,
         builder: (context, user, _) {
           if (user == null) return const AuthScreen();
-          if (user.isTeacher) return const TeacherHome();
+          if (user.isTeacher || user.isAdmin) return const TeacherHome();
           return const StudentHome();
         },
       ),
@@ -75,14 +76,16 @@ class ExamApp extends StatelessWidget {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(52),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        contentPadding:
+        const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
           borderSide: const BorderSide(color: Color(0xFFE6E9EF)),

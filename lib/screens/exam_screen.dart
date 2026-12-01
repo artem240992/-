@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import '../models.dart';
 import '../storage.dart';
@@ -23,10 +25,30 @@ class _ExamScreenState extends State<ExamScreen> {
   Timer? _timer;
   bool _finished = false;
 
+  /// План перемешивания: для каждого вопроса — порядок отображения
+  /// вариантов. order[i] — реальный индекс варианта, показанного на
+  /// позиции i. Перемешивается один раз на попытку (в initState),
+  /// поэтому при возврате к вопросу варианты не «прыгают».
+  /// В _answers пишутся реальные индексы, так что подсчёт результата
+  /// (_answers[i] == q.correct) работает без изменений.
+  late final List<List<int>> _optionOrders;
+
   @override
   void initState() {
     super.initState();
+
+    // Запрет повторной сдачи уже сданного билета. Проверка быстрая,
+    // но показ диалога требует локализаций, недоступных в initState, —
+    // откладываем до первого кадра.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkAlreadyPassed();
+    });
+
     _answers = List<int?>.filled(widget.ticket.questions.length, null);
+    _optionOrders = [
+      for (final q in widget.ticket.questions)
+        List<int>.generate(q.options.length, (i) => i)..shuffle(Random()),
+    ];
     // Общее время: 30 секунд на каждый вопрос билета.
     _totalTime = widget.ticket.questions.length * _secondsPerQuestion;
     _remaining = _totalTime;
@@ -38,6 +60,40 @@ class _ExamScreenState extends State<ExamScreen> {
         _finish();
       }
     });
+  }
+
+  /// Запрет повторной сдачи уже сданного билета: если в результатах
+  /// есть попытка этого студента по этому билету с passed == true,
+  /// показываем диалог и выходим. Пересдача проваленного разрешена.
+  /// Проверка по локальной базе — пока студент не синхронизировался,
+  /// на другом устройстве запрет не сработает (ограничение архитектуры
+  /// синхронизации через Диск).
+  Future<void> _checkAlreadyPassed() async {
+    final storage = AppStorage.instance;
+    final user = storage.currentUser;
+    if (user == null) return;
+
+    final passed = storage.db.results.any((r) =>
+    r.studentId == user.id && r.ticketId == widget.ticket.id && r.passed);
+    if (!passed) return;
+
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Билет уже сдан'),
+        content: Text('Экзамен «${widget.ticket.title}» вы уже успешно '
+            'сдали. Повторное прохождение недоступно.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -127,6 +183,7 @@ class _ExamScreenState extends State<ExamScreen> {
     }
 
     final q = questions[_current];
+    final order = _optionOrders[_current];
     final answered = _answers.where((a) => a != null).length;
     final isLast = _current == questions.length - 1;
 
@@ -314,8 +371,13 @@ class _ExamScreenState extends State<ExamScreen> {
                   ],
 
                   const SizedBox(height: 18),
+                  // Варианты отображаются в перемешанном порядке: на
+                  // позиции i показан реальный вариант order[i]. Буквы
+                  // (А, Б, В...) идут по позиции на экране, а в _answers
+                  // пишется реальный индекс — результат считается верно.
                   ...List.generate(q.options.length, (i) {
-                    final selected = _answers[_current] == i;
+                    final realIndex = order[i];
+                    final selected = _answers[_current] == realIndex;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 9),
                       child: Material(
@@ -323,7 +385,7 @@ class _ExamScreenState extends State<ExamScreen> {
                         borderRadius: BorderRadius.circular(15),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(15),
-                          onTap: () => _select(i),
+                          onTap: () => _select(realIndex),
                           child: Container(
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
@@ -359,7 +421,7 @@ class _ExamScreenState extends State<ExamScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Text(
-                                    q.options[i],
+                                    q.options[realIndex],
                                     style: TextStyle(
                                       fontSize: 14.5,
                                       height: 1.35,

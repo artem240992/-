@@ -4,10 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../services/export_service.dart';
 import '../services/public_sync_service.dart';
+import '../services/yandex_disk_service.dart';
 import '../storage.dart';
 import '../utils.dart';
 import 'ticket_editor.dart';
+import 'ticket_groups_screen.dart';
 import 'settings_screen.dart';
 
 class TeacherHome extends StatefulWidget {
@@ -33,8 +36,9 @@ class _TeacherHomeState extends State<TeacherHome> {
           duration: Duration(minutes: 1)),
     );
     try {
-      final stats = await PublicSyncService
-          .syncFromPublicUrl(PublicSyncService.encodedDefault);
+      final stats = await PublicSyncService.syncFromPublicUrl(
+          await PublicSyncService.resolveDefaultEncoded());
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -326,6 +330,11 @@ class _TeacherHomeState extends State<TeacherHome> {
     );
     if (ok != true) return;
     await AppStorage.instance.deleteTicket(t.id);
+    // Удаляем файл билета с Диска, чтобы он не «возрождался»
+    // при следующей синхронизации. Без токена — тихо пропускаем.
+    try {
+      await YandexDiskService().deleteTicket(t.id);
+    } catch (_) {}
     if (mounted) setState(() {});
   }
 
@@ -333,31 +342,39 @@ class _TeacherHomeState extends State<TeacherHome> {
     final tickets = AppStorage.instance.db.tickets;
 
     if (tickets.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('📚', style: TextStyle(fontSize: 40)),
-              SizedBox(height: 10),
-              Text(
-                'Билетов пока нет.\nНажмите «+ Билет», чтобы создать первый.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: Color(0xFF64748B), fontSize: 14, height: 1.5),
-              ),
-            ],
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+        children: [
+          const _TicketAccessCard(),
+          const SizedBox(height: 40),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('📚', style: TextStyle(fontSize: 40)),
+                const SizedBox(height: 10),
+                const Text(
+                  'Билетов пока нет.\nНажмите «+ Билет», чтобы создать первый.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Color(0xFF64748B), fontSize: 14, height: 1.5),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       );
     }
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
-      itemCount: tickets.length,
+      itemCount: tickets.length + 1,
       itemBuilder: (context, i) {
-        final t = tickets[i];
+        // Первым элементом — управление доступом.
+        if (i == 0) return const _TicketAccessCard();
+
+        final t = tickets[i - 1];
+        final groups = t.allowedGroups;
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Material(
@@ -388,7 +405,7 @@ class _TeacherHomeState extends State<TeacherHome> {
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        '${i + 1}',
+                        '$i',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
@@ -406,7 +423,8 @@ class _TeacherHomeState extends State<TeacherHome> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                                fontSize: 14.5, fontWeight: FontWeight.w600,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
                                 height: 1.3),
                           ),
                           const SizedBox(height: 3),
@@ -421,8 +439,33 @@ class _TeacherHomeState extends State<TeacherHome> {
                                   : const Color(0xFF64748B),
                             ),
                           ),
+                          const SizedBox(height: 3),
+                          Text(
+                            groups.isEmpty
+                                ? 'Недоступен ни одной группе'
+                                : 'Открыт группам: ${groups.join(", ")}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: groups.isEmpty
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFF16A34A),
+                            ),
+                          ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.group_outlined,
+                          color: Color(0xFF4F46E5), size: 20),
+                      onPressed: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const TicketGroupsScreen(),
+                        ));
+                        if (mounted) setState(() {});
+                      },
+                      tooltip: 'Группы доступа',
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline,
@@ -470,6 +513,7 @@ class _TeacherHomeState extends State<TeacherHome> {
                   content: Text('Билеты успешно загружены!'),
                   backgroundColor: Colors.green),
             );
+            setState(() {});
           }
         } else {
           if (mounted) {
@@ -508,7 +552,9 @@ class _TeacherHomeState extends State<TeacherHome> {
           child: Text(
             '[\n'
                 '  {\n'
+                '    "id": "t1",\n'
                 '    "title": "Билет 7. Тема",\n'
+                '    "allowed_groups": ["ИС-21", "ИС-22"],\n'
                 '    "questions": [\n'
                 '      {\n'
                 '        "text": "Текст вопроса?",\n'
@@ -524,8 +570,9 @@ class _TeacherHomeState extends State<TeacherHome> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Понятно')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
         ],
       ),
     );
@@ -561,7 +608,6 @@ class _TeacherHomeState extends State<TeacherHome> {
             tooltip: 'Обновить данные',
             onPressed: _syncing ? null : _syncData,
           ),
-
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Настройки',
@@ -570,7 +616,6 @@ class _TeacherHomeState extends State<TeacherHome> {
               MaterialPageRoute(builder: (_) => const SettingsScreen()),
             ),
           ),
-
           if (_index == 0) ...[
             IconButton(
               icon: const Icon(Icons.help_outline, color: Color(0xFF64748B)),
@@ -647,6 +692,61 @@ class _TeacherHomeState extends State<TeacherHome> {
   }
 }
 
+/// Плитка-переход к экрану управления доступом билетов к группам.
+class _TicketAccessCard extends StatelessWidget {
+  const _TicketAccessCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const TicketGroupsScreen()),
+          ),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE6E9EF)),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.group_outlined, color: Color(0xFF4F46E5)),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Доступ билетов к группам',
+                        style: TextStyle(
+                            fontSize: 14.5, fontWeight: FontWeight.w600),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Каким группам открыт каждый билет',
+                        style:
+                        TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ==================== ВКЛАДКА СТУДЕНТОВ ====================
 class _StudentsTab extends StatelessWidget {
   final void Function(Student) onDelete;
@@ -656,7 +756,8 @@ class _StudentsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final storage = AppStorage.instance;
-    final students = storage.db.students.where((s) => !s.isTeacher).toList();
+    final students =
+    storage.db.students.where((s) => s.role == 'student').toList();
     final ticketsCount = storage.db.tickets.length;
 
     if (students.isEmpty) {
@@ -890,7 +991,8 @@ class _TeacherProfileTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final storage = AppStorage.instance;
-    final students = storage.db.students.where((s) => !s.isTeacher).length;
+    final students =
+        storage.db.students.where((s) => s.role == 'student').length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
@@ -931,8 +1033,10 @@ class _TeacherProfileTab extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 2),
-              const Text('Преподаватель',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              Text(
+                user.isAdmin ? 'Администратор' : 'Преподаватель',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
             ],
           ),
         ),
@@ -943,6 +1047,24 @@ class _TeacherProfileTab extends StatelessWidget {
             _MiniStat(label: 'Билетов', value: '${storage.db.tickets.length}'),
             _MiniStat(label: 'Попыток', value: '${storage.db.results.length}'),
           ],
+        ),
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          onPressed: () async {
+            final err = await ExportService.exportTeacherData();
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              backgroundColor: err == null ? Colors.green : Colors.red,
+              content:
+              Text(err ?? 'Билеты и студенты выгружены в JSON-файл'),
+            ));
+          },
+          icon: const Icon(Icons.file_download_outlined, size: 18),
+          label: const Text('Выгрузить билеты и студентов'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
         ),
         const SizedBox(height: 18),
         OutlinedButton.icon(

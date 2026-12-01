@@ -23,7 +23,7 @@ class DatabaseService {
 
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE students (
@@ -40,7 +40,8 @@ class DatabaseService {
           CREATE TABLE tickets (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
-            questions_json TEXT NOT NULL
+            questions_json TEXT NOT NULL,
+            allowed_groups TEXT
           )
         ''');
 
@@ -57,6 +58,13 @@ class DatabaseService {
             answers_json TEXT
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        // v1 -> v2: колонка групп доступа у билетов.
+        if (oldVersion < 2) {
+          await db.execute(
+              'ALTER TABLE tickets ADD COLUMN allowed_groups TEXT');
+        }
       },
     );
   }
@@ -89,13 +97,13 @@ class DatabaseService {
     final rows = await db.query('students');
     return rows
         .map((r) => Student(
-              id: r['id'] as String,
-              name: r['name'] as String,
-              group: (r['group'] as String?) ?? '',
-              login: (r['login'] as String?) ?? '',
-              password: (r['password'] as String?) ?? '',
-              role: (r['role'] as String?) ?? 'student',
-            ))
+      id: r['id'] as String,
+      name: r['name'] as String,
+      group: (r['group'] as String?) ?? '',
+      login: (r['login'] as String?) ?? '',
+      password: (r['password'] as String?) ?? '',
+      role: (r['role'] as String?) ?? 'student',
+    ))
         .toList();
   }
 
@@ -110,12 +118,13 @@ class DatabaseService {
         'title': t.title,
         'questions_json': jsonEncode(t.questions
             .map((q) => {
-                  'text': q.text,
-                  'options': q.options,
-                  'correct': q.correct,
-                  'hint': q.hint,
-                })
+          'text': q.text,
+          'options': q.options,
+          'correct': q.correct,
+          'hint': q.hint,
+        })
             .toList()),
+        'allowed_groups': jsonEncode(t.allowedGroups),
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
@@ -127,16 +136,26 @@ class DatabaseService {
     return rows.map((r) {
       final qs = (jsonDecode(r['questions_json'] as String) as List)
           .map((m) => Question(
-                text: m['text'],
-                options: List<String>.from(m['options']),
-                correct: m['correct'],
-                hint: m['hint'],
-              ))
+        text: m['text'],
+        options: List<String>.from(m['options']),
+        correct: m['correct'],
+        hint: m['hint'],
+      ))
           .toList();
+
+      List<String> groups = const [];
+      final rawGroups = r['allowed_groups'];
+      if (rawGroups is String && rawGroups.isNotEmpty) {
+        try {
+          groups = List<String>.from(jsonDecode(rawGroups) as List);
+        } catch (_) {}
+      }
+
       return Ticket(
         id: r['id'] as String,
         title: r['title'] as String,
         questions: qs,
+        allowedGroups: groups,
       );
     }).toList();
   }

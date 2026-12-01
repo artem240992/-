@@ -1,7 +1,7 @@
 name: exam_app
 description: Тестирование по экзаменационным билетам
 publish_to: 'none'
-version: 1.2.8+4
+version: 1.2.9+5
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -23,13 +23,24 @@ dependencies:
   sqflite: ^2.3.0
   path: ^1.9.0
   archive: ^4.7.1
-  sqflite_common_ffi: ^2.3.0
+  crypto: ^3.0.3
+  mobile_scanner: ^5.2.3   # сканирование (Android/iOS)
+  qr_flutter: ^4.1.0       # генерация QR для показа
+  
+  # Пин sqlite3 к 2.x: версия 3.x на сборке качает libsqlite3 с GitHub
+  # и падает при проблемах с сетью/сертификатами. Связка 2.x не требует
+  # ни скачиваний, ни build-хуков.
+  sqlite3: ^2.9.4
+  sqflite_common_ffi: ^2.3.7
+  
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
   flutter_native_splash: ^2.4.0
+  sqflite_common_ffi: ^2.3.0
 
 # ==================== НАСТРОЙКА ИКОНКИ ====================
 flutter_launcher_icons:
@@ -43,9 +54,9 @@ flutter_launcher_icons:
 # ==================== НАСТРОЙКА НАТИВНОЙ ЗАСТАВКИ ====================
 flutter_native_splash:
   color: "#F4F5F7" # Цвет фона (совпадает с цветом приложения)
-  image: "assets/splash.png"
+  image: "assets/icon/app_icon.png"
   android_12:
-    image: "assets/splash.png"
+    image: "assets/icon/app_icon.png"
     color: "#F4F5F7"
 
 flutter:
