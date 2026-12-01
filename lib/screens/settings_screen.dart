@@ -7,6 +7,8 @@ import '../services/connection_settings.dart';
 import '../services/sync_settings.dart';
 import '../services/token_storage.dart';
 import '../storage.dart';
+import 'access_code_gate.dart';
+import 'qr_card_screen.dart';
 import 'teacher_codes_screen.dart';
 import 'access_codes_screen.dart';
 import 'teachers_list_screen.dart';
@@ -100,7 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               const Text(
                 'Для подключения к папке введите код, выданный '
-                    'администратором:',
+                'администратором:',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -147,6 +149,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
           backgroundColor: Colors.green),
     );
     Navigator.pop(context);
+  }
+
+  /// Применение настроек через QR. В отличие от ручного сохранения,
+  /// код доступа требуется ВСЕМ, включая администратора: QR можно
+  /// отсканировать с чужого экрана, и поблажка админу здесь стала бы
+  /// обходом проверки. После применения экран перечитывает ссылку.
+  Future<void> _scanQr() async {
+    final applied = await syncFromQrFlow(context);
+    if (!applied || !mounted) return;
+    setState(() => _loading = true);
+    await _load();
+  }
+
+  /// Показ QR с текущей ссылкой — для передачи настроек на другие
+  /// устройства. Код доступа в QR не зашивается.
+  Future<void> _showQr() async {
+    final url = _urlCtrl.text.trim();
+    if (url.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Сначала введите и сохраните ссылку'),
+        ),
+      );
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => QrCardScreen(link: url)),
+    );
   }
 
   // ==================== ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ====================
@@ -261,7 +292,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Удалить токен?'),
         content: const Text(
             'Выгрузка кодов и результатов на Диск перестанет работать, '
-                'пока не будет сохранён новый токен.'),
+            'пока не будет сохранён новый токен.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -323,13 +354,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             isAdmin
                 ? 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                'файлы билетов и студентов в формате JSON. Как '
-                'администратору, вам доступно изменение ссылки без кода '
-                'доступа.'
+                    'файлы билетов и студентов в формате JSON. Как '
+                    'администратору, вам доступно изменение ссылки без кода '
+                    'доступа.'
                 : 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                'файлы билетов и студентов в формате JSON. Подключение '
-                'возможно только по коду доступа, выданному '
-                'администратором.',
+                    'файлы билетов и студентов в формате JSON. Подключение '
+                    'возможно только по коду доступа, выданному '
+                    'администратором.',
             style: const TextStyle(
                 fontSize: 13, color: Color(0xFF64748B), height: 1.5),
           ),
@@ -348,7 +379,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: const Icon(Icons.save_outlined),
             label: const Text('Сохранить'),
           ),
-
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _scanQr,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Сканировать QR'),
+          ),
+          if (isAdmin) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _showQr,
+              icon: const Icon(Icons.qr_code),
+              label: const Text('Показать QR текущей ссылки'),
+            ),
+          ],
           if (isAdmin) ...[
             // ---------- ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ----------
             const SizedBox(height: 24),
@@ -374,8 +418,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasClientId
                   ? 'Сохранён. Можно получить токен (шаг 2).'
                   : 'Создайте приложение на oauth.yandex.ru (платформа '
-                  '«Веб-сервисы», доступы cloud_api:disk.read и '
-                  'cloud_api:disk.write) и вставьте его ClientID.',
+                      '«Веб-сервисы», доступы cloud_api:disk.read и '
+                      'cloud_api:disk.write) и вставьте его ClientID.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -403,9 +447,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasToken
                   ? 'Токен сохранён. Выгрузка кодов и результатов работает.'
                   : 'Нажмите кнопку ниже — откроется страница Яндекса. '
-                  'Нажмите «Разрешить», скопируйте показанный токен '
-                  '(y0_AgAAAA...) — или всю адресную строку целиком — '
-                  'и вставьте в поле.',
+                      'Нажмите «Разрешить», скопируйте показанный токен '
+                      '(y0_AgAAAA...) — или всю адресную строку целиком — '
+                      'и вставьте в поле.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -452,9 +496,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               _hasDefaultUrl
                   ? 'Сохранена. Все новые устройства синхронизируются '
-                  'с этой папкой без ручного ввода.'
+                      'с этой папкой без ручного ввода.'
                   : 'Эту папку приложение будет использовать при синхронизации, '
-                  'пока пользователь не подключил свою.',
+                      'пока пользователь не подключил свою.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -474,7 +518,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('Сохранить ссылку по умолчанию'),
             ),
           ],
-
           if (canManageTeacherCodes) ...[
             const SizedBox(height: 24),
             const Divider(color: Color(0xFFE6E9EF)),
@@ -491,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды регистрации'),
                 subtitle: const Text(
                   'Создание одноразовых кодов для регистрации '
-                      'новых преподавателей',
+                  'новых преподавателей',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),
@@ -502,7 +545,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
-
           if (isAdmin) ...[
             const SizedBox(height: 8),
             Card(
@@ -512,7 +554,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды доступа к папке'),
                 subtitle: const Text(
                   'Выдача кодов для подключения к ссылке на Диск '
-                      '(сроком или бессрочные)',
+                  '(сроком или бессрочные)',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),
@@ -535,8 +577,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute(
-                      builder: (_) => const TeachersListScreen()),
+                  MaterialPageRoute(builder: (_) => const TeachersListScreen()),
                 ),
               ),
             ),

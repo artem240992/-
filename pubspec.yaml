@@ -24,6 +24,8 @@ dependencies:
   path: ^1.9.0
   archive: ^4.7.1
   crypto: ^3.0.3
+  mobile_scanner: ^5.2.3   # сканирование (Android/iOS)
+  qr_flutter: ^4.1.0       # генерация QR для показа
   
   # Пин sqlite3 к 2.x: версия 3.x на сборке качает libsqlite3 с GitHub
   # и падает при проблемах с сетью/сертификатами. Связка 2.x не требует
