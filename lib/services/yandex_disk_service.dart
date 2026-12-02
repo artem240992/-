@@ -291,4 +291,38 @@ class YandexDiskService {
       rethrow;
     }
   }
+
+  /// Выкладывает отозванную копию .acod с явно переданным токеном.
+  /// Отличие от uploadAccessCode: токен не читается из хранилища, а
+  /// приходит снаружи — он может ехать внутри транспортного QR на
+  /// устройство, где свой токен ещё не настроен.
+  ///
+  /// Перезапись, а не удаление: отозванный файл доходит до всех
+  /// устройств при синхронизации (mergeRemoteAccessCode переносит
+  /// отзыв), удалённый — не расскажет никому ничего.
+  Future<void> uploadAccessCodeWithToken(AccessCode code, String token) async {
+    await _ensureFolderExists(token, codesFolder);
+
+    final api = YandexDiskApi(_baseUrl, token);
+    final content = AppStorage.encodeCode(jsonEncode(code.toJson()));
+    final bytes = utf8.encode(content);
+
+    final fileName =
+        '${code.code.replaceAll(RegExp(r'[^A-Z0-9]', caseSensitive: false), '_')}.acod';
+    final path = '$codesFolder/$fileName';
+
+    try {
+      await api.uploadDiskResource(
+        path: path,
+        binaryData: bytes,
+        overwrite: true,
+      );
+      print('DISK ACCESS CODE REVOKE OK: $path');
+    } on DioError catch (e) {
+      print('DISK ACCESS CODE REVOKE STATUS: ${e.response?.statusCode}');
+      rethrow;
+    }
+  }
+
+
 }

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import '../services/sync_qr.dart';
-
 /// Экран сканирования QR с настройками синхронизации.
-/// Возвращает распознанную ссылку (через Navigator.pop) или null,
-/// если пользователь закрыл экран без сканирования.
+///
+/// Никакой валидации и расшифровки здесь нет: содержимое QR
+/// разбирается на следующем шаге — AccessCodeGateDialog для старых
+/// форматов или транспортная ветка для EXAMSYNC3.
+///
+/// Возвращает сырое содержимое распознанного QR (через Navigator.pop)
+/// или null, если пользователь закрыл экран без сканирования.
 class QrScanScreen extends StatefulWidget {
   const QrScanScreen({super.key});
 
@@ -30,11 +33,10 @@ class _QrScanScreenState extends State<QrScanScreen> {
     for (final barcode in capture.barcodes) {
       final value = barcode.rawValue;
       if (value == null) continue;
-      final link = SyncQr.decode(value);
-      if (link == null) continue;
+      if (value.isEmpty) continue;
 
       _handled = true;
-      Navigator.pop(context, link);
+      Navigator.pop(context, value);
       return;
     }
   }
@@ -54,8 +56,8 @@ class _QrScanScreenState extends State<QrScanScreen> {
           const Padding(
             padding: EdgeInsets.all(12),
             child: Text(
-              'Наведите камеру на QR со ссылкой синхронизации.\n'
-              'После распознавания потребуется код доступа.',
+              'Наведите камеру на QR с настройками синхронизации.\n'
+                  'Дальнейшие шаги появятся после распознавания.',
               textAlign: TextAlign.center,
             ),
           ),
