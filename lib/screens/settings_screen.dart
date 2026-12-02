@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/connection_settings.dart';
+import '../services/link_masker.dart';
 import '../services/sync_settings.dart';
 import '../services/token_storage.dart';
 import '../storage.dart';
@@ -12,6 +13,7 @@ import 'qr_card_screen.dart';
 import 'teacher_codes_screen.dart';
 import 'access_codes_screen.dart';
 import 'teachers_list_screen.dart';
+import 'change_password_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -29,6 +31,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _hasToken = false;
   bool _hasClientId = false;
   bool _hasDefaultUrl = false;
+
+  // Маскировка ссылки для не-админа: false — показываем маску,
+  // true — режим редактирования (поле всегда пустое, путь не виден).
+  bool _urlRevealed = false;
+
+  // Ссылка, загруженная из настроек: возвращается в поле, когда
+  // пользователь выходит из редактирования, не сохранив новую.
+  String _loadedUrl = '';
 
   @override
   void initState() {
@@ -48,6 +58,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final url = await SyncSettings.getUrl();
     _urlCtrl.text = url ?? '';
+    _loadedUrl = url ?? '';
     final token = await TokenStorage.read();
     final clientId = await ConnectionSettings.getClientId();
     final defaultUrl = await ConnectionSettings.getDefaultUrl();
@@ -102,7 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               const Text(
                 'Для подключения к папке введите код, выданный '
-                'администратором:',
+                    'администратором:',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -154,12 +165,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Применение настроек через QR. В отличие от ручного сохранения,
   /// код доступа требуется ВСЕМ, включая администратора: QR можно
   /// отсканировать с чужого экрана, и поблажка админу здесь стала бы
-  /// обходом проверки. После применения экран перечитывает ссылку.
+  /// обходом проверки. После применения экран перечитывает ссылку,
+  /// а если «ссылка по умолчанию» ещё не задана — предзаполняет её
+  /// поле отсканированной ссылкой (сохраняется только по кнопке).
   Future<void> _scanQr() async {
     final applied = await syncFromQrFlow(context);
     if (!applied || !mounted) return;
     setState(() => _loading = true);
-    await _load();
+    await _load(); // перечитает url, токен и ClientID после QR
+    if (!mounted) return;
+
+    // Ссылка по умолчанию не перезаписывается сканом: она задана админом
+    // для новых устройств. Но если она ещё пуста — предлагаем отсканированную.
+    if (_defaultUrlCtrl.text.trim().isEmpty) {
+      setState(() {
+        _defaultUrlCtrl.text = _urlCtrl.text.trim();
+        _hasDefaultUrl = true; // поле заполнено, но ещё НЕ сохранено
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ссылка подставлена в «Ссылка по умолчанию». '
+              'Нажмите «Сохранить ссылку по умолчанию», чтобы закрепить её'),
+        ),
+      );
+    }
   }
 
   /// Показ QR с текущей ссылкой — для передачи настроек на другие
@@ -292,7 +321,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Удалить токен?'),
         content: const Text(
             'Выгрузка кодов и результатов на Диск перестанет работать, '
-            'пока не будет сохранён новый токен.'),
+                'пока не будет сохранён новый токен.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -354,25 +383,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             isAdmin
                 ? 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                    'файлы билетов и студентов в формате JSON. Как '
-                    'администратору, вам доступно изменение ссылки без кода '
-                    'доступа.'
+                'файлы билетов и студентов в формате JSON. Как '
+                'администратору, вам доступно изменение ссылки без кода '
+                'доступа.'
                 : 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                    'файлы билетов и студентов в формате JSON. Подключение '
-                    'возможно только по коду доступа, выданному '
-                    'администратором.',
+                'файлы билетов и студентов в формате JSON. Подключение '
+                'возможно только по коду доступа, выданному '
+                'администратором.',
             style: const TextStyle(
                 fontSize: 13, color: Color(0xFF64748B), height: 1.5),
           ),
           const SizedBox(height: 14),
-          TextField(
-            controller: _urlCtrl,
-            maxLines: 3,
-            minLines: 1,
-            decoration: const InputDecoration(
-              hintText: 'https://disk.yandex.ru/d/xxxxxxxx',
+
+          // Для не-админа ссылка всегда замаскирована: посмотреть или
+          // скопировать путь нельзя — он не виден никому, кроме админа.
+          if (!isAdmin && !_urlRevealed)
+            Container(
+              padding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _urlCtrl.text.trim().isEmpty
+                    ? 'Ссылка не настроена'
+                    : LinkMasker.maskForDisplay(_urlCtrl.text),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
+          else
+            TextField(
+              controller: _urlCtrl,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(
+                hintText: 'https://disk.yandex.ru/d/xxxxxxxx',
+              ),
             ),
-          ),
+          if (!isAdmin)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(() {
+                  if (_urlRevealed) {
+                    // Возврат к маске: несохранённый ввод теряется,
+                    // в поле возвращается сохранённая ссылка.
+                    _urlCtrl.text = _loadedUrl;
+                  } else {
+                    // Редактирование с нуля: сохранённый путь не показываем.
+                    _urlCtrl.clear();
+                  }
+                  _urlRevealed = !_urlRevealed;
+                }),
+                child: Text(_urlRevealed
+                    ? 'Скрыть ссылку'
+                    : 'Изменить или ввести вручную'),
+              ),
+            ),
           const SizedBox(height: 14),
           FilledButton.icon(
             onPressed: _save,
@@ -418,8 +488,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasClientId
                   ? 'Сохранён. Можно получить токен (шаг 2).'
                   : 'Создайте приложение на oauth.yandex.ru (платформа '
-                      '«Веб-сервисы», доступы cloud_api:disk.read и '
-                      'cloud_api:disk.write) и вставьте его ClientID.',
+                  '«Веб-сервисы», доступы cloud_api:disk.read и '
+                  'cloud_api:disk.write) и вставьте его ClientID.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -447,9 +517,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasToken
                   ? 'Токен сохранён. Выгрузка кодов и результатов работает.'
                   : 'Нажмите кнопку ниже — откроется страница Яндекса. '
-                      'Нажмите «Разрешить», скопируйте показанный токен '
-                      '(y0_AgAAAA...) — или всю адресную строку целиком — '
-                      'и вставьте в поле.',
+                  'Нажмите «Разрешить», скопируйте показанный токен '
+                  '(y0_AgAAAA...) — или всю адресную строку целиком — '
+                  'и вставьте в поле.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -496,9 +566,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               _hasDefaultUrl
                   ? 'Сохранена. Все новые устройства синхронизируются '
-                      'с этой папкой без ручного ввода.'
+                  'с этой папкой без ручного ввода.'
                   : 'Эту папку приложение будет использовать при синхронизации, '
-                      'пока пользователь не подключил свою.',
+                  'пока пользователь не подключил свою.',
               style: const TextStyle(
                   fontSize: 13, color: Color(0xFF64748B), height: 1.5),
             ),
@@ -518,6 +588,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('Сохранить ссылку по умолчанию'),
             ),
           ],
+          // ---------- БЕЗОПАСНОСТЬ ----------
+          const SizedBox(height: 24),
+          const Divider(color: Color(0xFFE6E9EF)),
+          const SizedBox(height: 8),
+          const Text(
+            'Безопасность',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Сменить пароль'),
+              subtitle: const Text(
+                'Текущий пароль и новый — не короче 8 символов',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const ChangePasswordScreen()),
+              ),
+            ),
+          ),
           if (canManageTeacherCodes) ...[
             const SizedBox(height: 24),
             const Divider(color: Color(0xFFE6E9EF)),
@@ -534,7 +630,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды регистрации'),
                 subtitle: const Text(
                   'Создание одноразовых кодов для регистрации '
-                  'новых преподавателей',
+                      'новых преподавателей',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),
@@ -554,7 +650,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды доступа к папке'),
                 subtitle: const Text(
                   'Выдача кодов для подключения к ссылке на Диск '
-                  '(сроком или бессрочные)',
+                      '(сроком или бессрочные)',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),

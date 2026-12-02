@@ -469,6 +469,27 @@ class AppStorage extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Деактивирует код после подключения по транспортному QR.
+  /// Отзывает существующий, а если на устройстве его ещё нет
+  /// (первичная синхронизация) — создаёт сразу отозванным. Дальше
+  /// mergeRemoteAccessCode не даст «оживить» код входящей синхронизацией.
+  Future<void> deactivateAccessCode(String code) async {
+    final c = code.trim().toUpperCase();
+    final idx = _accessCodes.indexWhere((a) => a.code == c);
+    if (idx == -1) {
+      _accessCodes.add(AccessCode(
+        code: c,
+        createdAt: DateTime.now(),
+        revoked: true,
+      ));
+      await _persistAccessCodes();
+      notifyListeners();
+      return;
+    }
+    await revokeAccessCode(c);
+  }
+
+
   Future<void> deleteAccessCode(String code) async {
     _accessCodes.removeWhere((a) => a.code == code);
     await _persistAccessCodes();
@@ -530,6 +551,52 @@ class AppStorage extends ChangeNotifier {
     }
     return 'Неверный логин или пароль';
   }
+
+  /// Смена пароля текущего пользователя.
+  /// Возвращает null при успехе, текст ошибки — иначе.
+  ///
+  /// Проверка идёт через _passwordMatches — тот же путь, что при входе,
+  /// включая автоматический апгрейд plaintext-пароля до хэша.
+  /// Пароль хранится только локально (в SharedPreferences) и в публичную
+  /// папку не выгружается, поэтому синхронизация на Диск здесь не нужна:
+  /// applySyncStudents не перетирает локальный пароль пустым входящим.
+  Future<String?> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final user = currentUser;
+    if (user == null) return 'Пользователь не авторизован';
+
+    if (!_passwordMatches(user, currentPassword)) {
+      return 'Текущий пароль неверный';
+    }
+    if (newPassword.length < 8) {
+      return 'Новый пароль должен быть не короче 8 символов';
+    }
+
+    final idx = db.students.indexWhere((e) => e.id == user.id);
+    if (idx == -1) return 'Пользователь не найден';
+
+    db.students[idx] = Student(
+      id: user.id,
+      login: user.login,
+      password: PasswordHasher.hash(newPassword),
+      name: user.name,
+      group: user.group,
+      role: user.role,
+      isPro: user.isPro,
+    );
+
+    // currentUser указывает на старый объект — перевешиваем на обновлённый,
+    // иначе до перезапуска приложения сессия держит устаревший пароль.
+    currentUser = db.students[idx];
+    currentUserNotifier.value = currentUser;
+
+    await _persist();
+    notifyListeners();
+    return null;
+  }
+
 
   /// Регистрация студента. Три сценария:
   ///
