@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../storage.dart';
+import '../theme.dart';
 import '../utils.dart';
 import '../services/public_sync_service.dart';
 import '../services/token_storage.dart';
@@ -21,19 +22,11 @@ class TeacherCodesScreen extends StatefulWidget {
 
 class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
   bool _busy = false;
-  bool _hasToken = false;
   String? _justGenerated; // свежесозданный код подсвечиваем
 
   @override
   void initState() {
     super.initState();
-    _loadToken();
-  }
-
-  Future<void> _loadToken() async {
-    final has = await TokenStorage.hasToken();
-    if (!mounted) return;
-    setState(() => _hasToken = has);
   }
 
   /// Гарантирует наличие токена: при отсутствии открывает экран
@@ -45,9 +38,7 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
       context,
       MaterialPageRoute(builder: (_) => const YandexAuthScreen()),
     );
-    final ok = authenticated == true;
-    setState(() => _hasToken = ok);
-    return ok;
+    return authenticated == true;
   }
 
   Future<void> _generate() async {
@@ -72,12 +63,13 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
     }
 
     if (!mounted) return;
+    final c = AppColors.of(context);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(uploadError == null
             ? 'Код создан и выгружен на Диск'
             : 'Код создан локально, но на Диск не выгружен: $uploadError'),
-        backgroundColor: uploadError == null ? Colors.green : Colors.orange,
+        backgroundColor: uploadError == null ? c.success : c.warning,
       ),
     );
 
@@ -96,9 +88,9 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFEEF2FF),
+                color: c.primarySoft,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFC7D2FE)),
+                border: Border.all(color: c.primary),
               ),
               child: SelectableText(
                 code,
@@ -132,15 +124,16 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
     );
   }
 
-  Future<void> _deleteCode(TeacherCode c) async {
-    await AppStorage.instance.deleteTeacherCode(c.code);
+  Future<void> _deleteCode(TeacherCode tc) async {
+    await AppStorage.instance.deleteTeacherCode(tc.code);
     // Тихая попытка удалить файл и с Диска (если токен есть).
-    await PublicSyncService.deleteTeacherCodeRemote(c.code);
+    await PublicSyncService.deleteTeacherCodeRemote(tc.code);
     setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -162,10 +155,10 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
                     const SizedBox(height: 12),
                     Text(
                       'Кодов пока нет.\nПри создании код будет выгружен '
-                          'на Диск в папку «code».',
+                      'на Диск в папку «code».',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium
-                          ?.copyWith(color: const Color(0xFF64748B)),
+                          ?.copyWith(color: c.textSecondary),
                     ),
                   ],
                 ),
@@ -176,29 +169,29 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
             padding: const EdgeInsets.all(16),
             itemCount: codes.length,
             itemBuilder: (context, i) {
-              final c = codes[i];
-              final fresh = c.code == _justGenerated;
+              final tc = codes[i];
+              final fresh = tc.code == _justGenerated;
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
-                color: fresh ? const Color(0xFFEEF2FF) : null,
+                color: fresh ? c.primarySoft : null,
                 child: ListTile(
                   title: Text(
-                    c.code,
+                    tc.code,
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       letterSpacing: 1.2,
                     ),
                   ),
                   subtitle: Text(
-                    c.used
-                        ? 'Использован: ${c.usedBy}, ${fmtDate(c.createdAt)}'
-                        : 'Создан: ${fmtDate(c.createdAt)}',
+                    tc.used
+                        ? 'Использован: ${tc.usedBy}, ${fmtDate(tc.createdAt)}'
+                        : 'Создан: ${fmtDate(tc.createdAt)}',
                     style: const TextStyle(fontSize: 12.5),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (c.used)
+                      if (tc.used)
                         const Chip(
                           label: Text('Использован',
                               style: TextStyle(fontSize: 11)),
@@ -209,7 +202,7 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
                           tooltip: 'Копировать',
                           icon: const Icon(Icons.copy_outlined, size: 20),
                           onPressed: () {
-                            Clipboard.setData(ClipboardData(text: c.code));
+                            Clipboard.setData(ClipboardData(text: tc.code));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('Код скопирован')),
                             );
@@ -217,9 +210,9 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
                         ),
                         IconButton(
                           tooltip: 'Удалить',
-                          icon: const Icon(Icons.delete_outline,
-                              size: 20, color: Color(0xFFEF4444)),
-                          onPressed: () => _deleteCode(c),
+                          icon: Icon(Icons.delete_outline,
+                              size: 20, color: c.danger),
+                          onPressed: () => _deleteCode(tc),
                         ),
                       ],
                     ],
@@ -234,9 +227,9 @@ class _TeacherCodesScreenState extends State<TeacherCodesScreen> {
         onPressed: _busy ? null : _generate,
         icon: _busy
             ? const SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2))
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.add),
         label: const Text('Создать код'),
       ),

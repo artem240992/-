@@ -1,11 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../storage.dart';
+import '../theme.dart';
 import '../utils.dart';
 import '../services/sync_settings.dart';
 import '../services/public_sync_service.dart';
-import 'settings_screen.dart';
 import 'register_teacher_screen.dart';
+import 'whats_new_dialog.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -29,6 +30,16 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // «Что нового» — при первом запуске новой версии. Диалог требует
+    // готового контекста, поэтому показ откладывается до первого кадра.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) WhatsNewDialog.showIfNeeded(context);
+    });
+  }
+
+  @override
   void dispose() {
     _loginCtrl.dispose();
     _passCtrl.dispose();
@@ -40,6 +51,9 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _syncFromDisk() async {
     final saved = await SyncSettings.getUrl();
     final initial = saved ?? PublicSyncService.encodedDefault;
+
+    // Контекст используется после await — проверяем mounted заранее.
+    if (!mounted) return;
 
     final url = await showDialog<String>(
       context: context,
@@ -93,13 +107,14 @@ class _AuthScreenState extends State<AuthScreen> {
         await SyncSettings.saveUrl(url);
       }
       if (!mounted) return;
+      final c = AppColors.of(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}',
           ),
           backgroundColor:
-              (stats.tickets + stats.students) > 0 ? Colors.green : null,
+              (stats.tickets + stats.students) > 0 ? c.success : null,
         ),
       );
     } catch (e) {
@@ -107,7 +122,7 @@ class _AuthScreenState extends State<AuthScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Ошибка синхронизации: $e'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
     } finally {
@@ -162,15 +177,16 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppColors.of(context);
     final isTeacherTab = !_isLogin && _regTab == 'teacher';
 
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFFEEF2FF), Color(0xFFF4F5F7), Color(0xFFECFEFF)],
+            colors: c.authGradient,
           ),
         ),
         child: SafeArea(
@@ -197,7 +213,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       'Проверка знаний по экзаменационным билетам',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: const Color(0xFF64748B)),
+                          ?.copyWith(color: c.textSecondary),
                     ),
                     const SizedBox(height: 20),
 
@@ -205,7 +221,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE9EDF3),
+                        color: c.segmentBg,
                         borderRadius: BorderRadius.circular(13),
                       ),
                       child: Row(
@@ -231,9 +247,9 @@ class _AuthScreenState extends State<AuthScreen> {
                       Container(
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF1F4F8),
+                          color: c.surfaceAlt,
                           borderRadius: BorderRadius.circular(13),
-                          border: Border.all(color: const Color(0xFFE6E9EF)),
+                          border: Border.all(color: c.border),
                         ),
                         child: Row(
                           children: [
@@ -258,9 +274,9 @@ class _AuthScreenState extends State<AuthScreen> {
                       Container(
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.8),
+                          color: c.surface.withValues(alpha: 0.8),
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE6E9EF)),
+                          border: Border.all(color: c.border),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -272,7 +288,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             const SizedBox(height: 8),
-                            const Text(
+                            Text(
                               'Введите код, выданный администратором. '
                               'Код одноразовый: после успешной регистрации '
                               'он помечается использованным и удаляется '
@@ -281,7 +297,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               style: TextStyle(
                                 fontSize: 13,
                                 height: 1.5,
-                                color: Color(0xFF64748B),
+                                color: c.textSecondary,
                               ),
                             ),
                           ],
@@ -337,11 +353,12 @@ class _AuthScreenState extends State<AuthScreen> {
                       FilledButton(
                         onPressed: _busy ? null : _submit,
                         child: _busy
-                            ? const SizedBox(
+                            ? SizedBox(
                                 width: 20,
                                 height: 20,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2.4, color: Colors.white),
+                                    strokeWidth: 2.4,
+                                    color: theme.colorScheme.onPrimary),
                               )
                             : Text(_isLogin ? 'Войти' : 'Зарегистрироваться'),
                       ),
@@ -361,8 +378,8 @@ class _AuthScreenState extends State<AuthScreen> {
                           Text(_syncing ? 'Обновление...' : 'Обновить данные'),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
-                        foregroundColor: const Color(0xFF1976D2),
-                        side: const BorderSide(color: Color(0xFF1976D2)),
+                        foregroundColor: c.primary,
+                        side: BorderSide(color: c.primary),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
                         ),
@@ -373,9 +390,9 @@ class _AuthScreenState extends State<AuthScreen> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.7),
+                        color: c.surface.withValues(alpha: 0.7),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE6E9EF)),
+                        border: Border.all(color: c.border),
                       ),
                       child: Text(
                         'Демо-доступ\n'
@@ -383,22 +400,22 @@ class _AuthScreenState extends State<AuthScreen> {
                         'Преподаватель: admin / admin',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: const Color(0xFF64748B),
+                          color: c.textSecondary,
                           height: 1.6,
                         ),
                       ),
                     ),
 
                     const SizedBox(height: 22),
-                    const Divider(color: Color(0xFFE6E9EF)),
+                    Divider(color: c.border),
                     const SizedBox(height: 10),
                     Text(
                       'Версия: $kAppVersion\n'
                       'Дата релиза: $kReleaseDate\n',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: Color(0xFF94A3B8),
+                        color: c.textTertiary,
                         height: 1.5,
                       ),
                     ),
@@ -427,10 +444,10 @@ class _AuthScreenState extends State<AuthScreen> {
           padding: const EdgeInsets.only(left: 4, bottom: 6),
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF475569)),
+                color: AppColors.of(context).textSecondary),
           ),
         ),
         TextFormField(
@@ -466,7 +483,7 @@ class _SegButton extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 11),
           decoration: BoxDecoration(
-            color: active ? Colors.white : Colors.transparent,
+            color: active ? AppColors.of(context).surface : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             boxShadow: active
                 ? [
@@ -488,7 +505,7 @@ class _SegButton extends StatelessWidget {
               fontWeight: FontWeight.w600,
               color: active
                   ? Theme.of(context).colorScheme.primary
-                  : const Color(0xFF64748B),
+                  : AppColors.of(context).textSecondary,
             ),
           ),
         ),

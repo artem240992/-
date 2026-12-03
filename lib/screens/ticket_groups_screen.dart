@@ -1,8 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../models.dart';
 import '../services/database_service.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
+import '../theme.dart';
 
 /// Управление доступом билетов к группам.
 /// Пустой список групп у билета = билет не доступен ни одной группе.
@@ -58,7 +60,9 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
                   'Если не отметить ни одной — билет будет '
                   'недоступен всем.',
                   style: TextStyle(
-                      fontSize: 13, height: 1.4, color: Color(0xFF64748B)),
+                      fontSize: 13,
+                      height: 1.4,
+                      color: AppColors.of(ctx).textSecondary), // Исправлено
                 ),
                 const SizedBox(height: 8),
                 Flexible(
@@ -118,9 +122,9 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
       await YandexDiskService().uploadTicket(updated);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Доступ сохранён и опубликован'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: const Text('Доступ сохранён и опубликован'),
+          backgroundColor: AppColors.of(context).success,
         ),
       );
     } catch (e) {
@@ -128,7 +132,7 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Сохранено локально, выгрузка на Диск не удалась: $e'),
-          backgroundColor: Colors.orange,
+          backgroundColor: AppColors.of(context).warning,
         ),
       );
     }
@@ -136,6 +140,7 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final tickets = _tickets;
     return Scaffold(
       appBar: AppBar(title: const Text('Доступ билетов к группам')),
@@ -158,9 +163,7 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
                           : 'Доступен: ${groups.join(", ")}',
                       style: TextStyle(
                         fontSize: 13,
-                        color: groups.isEmpty
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFF64748B),
+                        color: groups.isEmpty ? c.danger : c.textSecondary,
                       ),
                     ),
                     trailing: const Icon(Icons.chevron_right),

@@ -6,9 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
-import 'utils.dart';
 import 'services/json_validator.dart';
-import 'dart:typed_data';
 
 /// Хэширование паролей: итеративное перемешивание SHA-256 со случайной
 /// солью. Формат хранения: "salt:hash" — salt и hash в hex по 32 байта.
@@ -55,7 +53,7 @@ class PasswordHasher {
   }
 
   static bool _isHex(String s) => s.codeUnits.every((c) =>
-  (c >= 0x30 && c <= 0x39) || // 0-9
+      (c >= 0x30 && c <= 0x39) || // 0-9
       (c >= 0x41 && c <= 0x46) || // A-F
       (c >= 0x61 && c <= 0x66)); // a-f
 
@@ -98,24 +96,24 @@ class AccessCode {
   bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
 
   Map<String, dynamic> toJson() => {
-    'code': code,
-    'createdAt': createdAt.toIso8601String(),
-    'expiresAt': expiresAt?.toIso8601String(),
-    'allowedUrl': allowedUrl,
-    'revoked': revoked,
-  };
+        'code': code,
+        'createdAt': createdAt.toIso8601String(),
+        'expiresAt': expiresAt?.toIso8601String(),
+        'allowedUrl': allowedUrl,
+        'revoked': revoked,
+      };
 
   factory AccessCode.fromJson(Map<String, dynamic> j) => AccessCode(
-    code: (j['code'] ?? '').toString(),
-    createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
-    expiresAt: j['expiresAt'] == null
-        ? null
-        : DateTime.tryParse('${j['expiresAt']}'),
-    allowedUrl: (j['allowedUrl'] ?? '').toString().isEmpty
-        ? null
-        : (j['allowedUrl'] as String),
-    revoked: j['revoked'] == true,
-  );
+        code: (j['code'] ?? '').toString(),
+        createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
+        expiresAt: j['expiresAt'] == null
+            ? null
+            : DateTime.tryParse('${j['expiresAt']}'),
+        allowedUrl: (j['allowedUrl'] ?? '').toString().isEmpty
+            ? null
+            : (j['allowedUrl'] as String),
+        revoked: j['revoked'] == true,
+      );
 }
 
 /// Регистрационный код преподавателя: одноразовый, выдаётся администратором.
@@ -133,18 +131,18 @@ class TeacherCode {
   });
 
   Map<String, dynamic> toJson() => {
-    'code': code,
-    'used': used,
-    'usedBy': usedBy,
-    'createdAt': createdAt.toIso8601String(),
-  };
+        'code': code,
+        'used': used,
+        'usedBy': usedBy,
+        'createdAt': createdAt.toIso8601String(),
+      };
 
   factory TeacherCode.fromJson(Map<String, dynamic> j) => TeacherCode(
-    code: (j['code'] ?? '').toString(),
-    used: j['used'] == true,
-    usedBy: (j['usedBy'] ?? '').toString(),
-    createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
-  );
+        code: (j['code'] ?? '').toString(),
+        used: j['used'] == true,
+        usedBy: (j['usedBy'] ?? '').toString(),
+        createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
+      );
 }
 
 class AppStorage extends ChangeNotifier {
@@ -449,7 +447,7 @@ class AppStorage extends ChangeNotifier {
   bool isAccessCodeValid(String input, String url) {
     final c = input.trim().toUpperCase();
     return _accessCodes.any((a) =>
-    a.code == c && !a.revoked && !a.isExpired && a.isValidForUrl(url));
+        a.code == c && !a.revoked && !a.isExpired && a.isValidForUrl(url));
   }
 
   /// Отзывает код: перестаёт действовать сразу локально,
@@ -488,7 +486,6 @@ class AppStorage extends ChangeNotifier {
     }
     await revokeAccessCode(c);
   }
-
 
   Future<void> deleteAccessCode(String code) async {
     _accessCodes.removeWhere((a) => a.code == code);
@@ -597,7 +594,6 @@ class AppStorage extends ChangeNotifier {
     return null;
   }
 
-
   /// Регистрация студента. Три сценария:
   ///
   /// 1. Логина нет в базе — создаём аккаунт с заданным паролем.
@@ -617,7 +613,7 @@ class AppStorage extends ChangeNotifier {
 
     final l = login.trim().toLowerCase();
     final existing =
-    db.students.where((s) => s.login.toLowerCase() == l).toList();
+        db.students.where((s) => s.login.toLowerCase() == l).toList();
 
     if (existing.isNotEmpty) {
       final s = existing.first;
@@ -776,7 +772,7 @@ class AppStorage extends ChangeNotifier {
         isPro: raw.isPro,
       );
       final idx = db.students.indexWhere((e) =>
-      e.id == s.id ||
+          e.id == s.id ||
           (s.login.isNotEmpty &&
               e.login.toLowerCase() == s.login.toLowerCase()));
       if (idx == -1) {
@@ -791,7 +787,7 @@ class AppStorage extends ChangeNotifier {
           login: local.login,
           password: keepLocalPassword ? local.password : s.password,
           name:
-          keepLocalPassword && local.name.isNotEmpty ? local.name : s.name,
+              keepLocalPassword && local.name.isNotEmpty ? local.name : s.name,
           group: keepLocalPassword && local.group.isNotEmpty
               ? local.group
               : s.group,
@@ -832,7 +828,7 @@ class AppStorage extends ChangeNotifier {
     var changed = false;
     for (final r in incoming) {
       final exists = db.results.any((e) =>
-      e.studentId == r.studentId &&
+          e.studentId == r.studentId &&
           e.ticketId == r.ticketId &&
           e.date.millisecondsSinceEpoch == r.date.millisecondsSinceEpoch);
       if (exists) continue;
@@ -905,7 +901,8 @@ class AppStorage extends ChangeNotifier {
         // Битый билет пропускается, остальные импортируются.
         final err = JsonValidator.validateTicketJson(map);
         if (err != null) {
-          lastImportSkipped.add('Билет ${i + 1} «${map['title'] ?? '?'}»: $err');
+          lastImportSkipped
+              .add('Билет ${i + 1} «${map['title'] ?? '?'}»: $err');
           continue;
         }
 

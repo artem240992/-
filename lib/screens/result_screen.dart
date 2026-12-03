@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../utils.dart';
@@ -6,6 +6,7 @@ import '../storage.dart';
 import '../services/yandex_disk_service.dart';
 import '../services/token_storage.dart';
 import '../services/local_file_service.dart';
+import '../theme.dart';
 import 'yandex_auth_screen.dart';
 
 class ResultScreen extends StatefulWidget {
@@ -50,9 +51,9 @@ class _ResultScreenState extends State<ResultScreen> {
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Результат успешно сохранён на Яндекс.Диск!'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: const Text('Результат успешно сохранён на Яндекс.Диск!'),
+          backgroundColor: AppColors.of(context).success,
         ),
       );
     } catch (e) {
@@ -60,7 +61,7 @@ class _ResultScreenState extends State<ResultScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Ошибка при выгрузке: $e'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
     } finally {
@@ -88,8 +89,11 @@ class _ResultScreenState extends State<ResultScreen> {
       final cancelled = e.toString().contains('Сохранение отменено');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(cancelled ? 'Сохранение отменено' : 'Ошибка сохранения: $e'),
-          backgroundColor: cancelled ? Colors.grey[700] : Colors.red,
+          content:
+              Text(cancelled ? 'Сохранение отменено' : 'Ошибка сохранения: $e'),
+          backgroundColor: cancelled
+              ? AppColors.of(context).textSecondary
+              : AppColors.of(context).danger,
         ),
       );
     } finally {
@@ -99,11 +103,12 @@ class _ResultScreenState extends State<ResultScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final result = widget.result;
     final ticket = widget.ticket;
 
     final passed = result.passed;
-    final accent = passed ? const Color(0xFF16A34A) : const Color(0xFFDC2626);
+    final accent = passed ? c.success : c.danger;
 
     return Scaffold(
       appBar: AppBar(
@@ -120,10 +125,10 @@ class _ResultScreenState extends State<ResultScreen> {
           Container(
             padding: const EdgeInsets.fromLTRB(16, 26, 16, 26),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: c.surface,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: passed ? const Color(0xFFBBF7D0) : const Color(0xFFFECACA),
+                color: passed ? c.successBorder : c.dangerBorder,
               ),
             ),
             child: Column(
@@ -140,7 +145,7 @@ class _ResultScreenState extends State<ResultScreen> {
                         child: CircularProgressIndicator(
                           value: result.percent / 100,
                           strokeWidth: 13,
-                          backgroundColor: const Color(0xFFE9EDF3),
+                          backgroundColor: c.border,
                           valueColor: AlwaysStoppedAnimation(accent),
                           strokeCap: StrokeCap.round,
                         ),
@@ -159,9 +164,9 @@ class _ResultScreenState extends State<ResultScreen> {
                           const SizedBox(height: 4),
                           Text(
                             '${result.percent}%',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: Color(0xFF64748B),
+                              color: c.textSecondary,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -183,17 +188,17 @@ class _ResultScreenState extends State<ResultScreen> {
                 Text(
                   ticket.title,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
-                    color: Color(0xFF64748B),
+                    color: c.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'Проходной балл — $kPassPercent%',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
-                    color: Color(0xFF94A3B8),
+                    color: c.textTertiary,
                   ),
                 ),
               ],
@@ -202,21 +207,22 @@ class _ResultScreenState extends State<ResultScreen> {
 
           // ==================== РАЗБОР ОТВЕТОВ ====================
           const SizedBox(height: 20),
-          const Padding(
-            padding: EdgeInsets.only(left: 4, bottom: 10),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 10),
             child: Text(
               'РАЗБОР ОТВЕТОВ',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: Color(0xFF64748B),
+                color: c.textSecondary,
                 letterSpacing: 0.6,
               ),
             ),
           ),
           ...List.generate(ticket.questions.length, (i) {
             final q = ticket.questions[i];
-            final givenIndex = (i < result.answers.length) ? result.answers[i] : null;
+            final givenIndex =
+                (i < result.answers.length) ? result.answers[i] : null;
             final ok = givenIndex == q.correct;
 
             String givenText = 'нет ответа';
@@ -235,7 +241,7 @@ class _ResultScreenState extends State<ResultScreen> {
                 Container(
                   width: 4,
                   decoration: BoxDecoration(
-                    color: ok ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                    color: ok ? c.success : c.danger,
                     borderRadius: const BorderRadius.only(
                       topLeft: Radius.circular(14),
                       bottomLeft: Radius.circular(14),
@@ -247,15 +253,15 @@ class _ResultScreenState extends State<ResultScreen> {
                     margin: const EdgeInsets.only(bottom: 9),
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: c.surface,
                       borderRadius: const BorderRadius.only(
                         topRight: Radius.circular(14),
                         bottomRight: Radius.circular(14),
                       ),
-                      border: const Border(
-                        top: BorderSide(color: Color(0xFFE6E9EF)),
-                        right: BorderSide(color: Color(0xFFE6E9EF)),
-                        bottom: BorderSide(color: Color(0xFFE6E9EF)),
+                      border: Border(
+                        top: BorderSide(color: c.border),
+                        right: BorderSide(color: c.border),
+                        bottom: BorderSide(color: c.border),
                       ),
                     ),
                     child: Column(
@@ -274,18 +280,16 @@ class _ResultScreenState extends State<ResultScreen> {
                           'Ваш ответ: $givenText',
                           style: TextStyle(
                             fontSize: 13,
-                            color: ok
-                                ? const Color(0xFF16A34A)
-                                : const Color(0xFFDC2626),
+                            color: ok ? c.success : c.danger,
                           ),
                         ),
                         if (!ok) ...[
                           const SizedBox(height: 3),
                           Text(
                             'Правильный ответ: $correctText',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: Color(0xFF16A34A),
+                              color: c.success,
                             ),
                           ),
                         ],
@@ -293,9 +297,9 @@ class _ResultScreenState extends State<ResultScreen> {
                           const SizedBox(height: 6),
                           Text(
                             'Подсказка: ${q.hint}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12.5,
-                              color: Colors.orange,
+                              color: c.warning,
                             ),
                           ),
                         ],
@@ -312,10 +316,10 @@ class _ResultScreenState extends State<ResultScreen> {
           ElevatedButton.icon(
             icon: _saving
                 ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.save),
             label: Text(_saving ? 'Сохранение...' : 'Сохранить на телефон'),
             onPressed: _saving ? null : _saveToDevice,
@@ -324,16 +328,17 @@ class _ResultScreenState extends State<ResultScreen> {
             onPressed: _isUploading ? null : _uploadToDisk,
             icon: _isUploading
                 ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.cloud_upload_outlined),
-            label: Text(_isUploading ? 'Отправка...' : 'Выгрузить на Яндекс.Диск'),
+            label:
+                Text(_isUploading ? 'Отправка...' : 'Выгрузить на Яндекс.Диск'),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(52),
-              foregroundColor: const Color(0xFF1976D2),
-              side: const BorderSide(color: Color(0xFF1976D2)),
+              foregroundColor: c.primary,
+              side: BorderSide(color: c.primary),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),

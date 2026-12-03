@@ -1,8 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../models.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
+import '../theme.dart';
 
 /// Админский экран: выдача кодов доступа к ссылке (бессрочно или
 /// на срок), отзыв и удаление, выгрузка/удаление файлов на Диске.
@@ -74,6 +76,7 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
       await YandexDiskService()
           .uploadAccessCode(AppStorage.instance.accessCodes.last);
       if (!mounted) return;
+      final c = AppColors.of(context);
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -86,9 +89,10 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
           actions: [
             TextButton(
               onPressed: () {
-                // копирование в буфер
-                // (для простоты — без пакета clipboard,
-                //  при желании замените на Clipboard.setData)
+                Clipboard.setData(ClipboardData(text: code));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Код скопирован')),
+                );
               },
               child: const Text('Скопировать'),
             ),
@@ -103,19 +107,22 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        SnackBar(
+          content: Text('Ошибка: $e'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _revoke(AccessCode c) async {
+  Future<void> _revoke(AccessCode code) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Отозвать код?'),
-        content: Text('${c.code}\nОн перестанет действовать на всех '
+        content: Text('${code.code}\nОн перестанет действовать на всех '
             'устройствах после их синхронизации.'),
         actions: [
           TextButton(
@@ -124,7 +131,7 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(ctx).colorScheme.error),
+                backgroundColor: AppColors.of(ctx).danger),
             child: const Text('Отозвать'),
           ),
         ],
@@ -133,8 +140,8 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
     if (ok != true) return;
     setState(() => _busy = true);
     try {
-      await AppStorage.instance.revokeAccessCode(c.code);
-      await YandexDiskService().deleteAccessCode(c.code);
+      await AppStorage.instance.revokeAccessCode(code.code);
+      await YandexDiskService().deleteAccessCode(code.code);
     } catch (_) {
       // файл мог уже не существовать — не критично
     } finally {
@@ -142,11 +149,11 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
     }
   }
 
-  String _status(AccessCode c) {
-    if (c.revoked) return 'Отозван';
-    if (c.isExpired) return 'Просрочен';
-    if (c.isUnlimited) return 'Бессрочный';
-    final d = c.expiresAt!;
+  String _status(AccessCode code) {
+    if (code.revoked) return 'Отозван';
+    if (code.isExpired) return 'Просрочен';
+    if (code.isUnlimited) return 'Бессрочный';
+    final d = code.expiresAt!;
     final dd = d.toLocal();
     return 'До ${dd.day.toString().padLeft(2, '0')}.'
         '${dd.month.toString().padLeft(2, '0')}.${dd.year}';
@@ -154,6 +161,7 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final codes = AppStorage.instance.accessCodes;
     return Scaffold(
       appBar: AppBar(title: const Text('Коды доступа')),
@@ -169,15 +177,15 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
               itemCount: codes.length,
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (ctx, i) {
-                final c = codes[i];
-                final dead = c.revoked || c.isExpired;
+                final code = codes[i];
+                final dead = code.revoked || code.isExpired;
                 return Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: c.surface,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE6E9EF)),
+                    border: Border.all(color: c.border),
                   ),
                   child: Row(
                     children: [
@@ -185,27 +193,24 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(c.code,
+                            Text(code.code,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 1)),
                             const SizedBox(height: 2),
-                            Text(_status(c),
+                            Text(_status(code),
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: dead
-                                      ? const Color(0xFFEF4444)
-                                      : const Color(0xFF16A34A),
+                                  color: dead ? c.danger : c.success,
                                 )),
                           ],
                         ),
                       ),
                       if (!dead)
                         IconButton(
-                          icon: const Icon(Icons.block_outlined,
-                              color: Color(0xFFEF4444)),
+                          icon: Icon(Icons.block_outlined, color: c.danger),
                           tooltip: 'Отозвать',
-                          onPressed: _busy ? null : () => _revoke(c),
+                          onPressed: _busy ? null : () => _revoke(code),
                         ),
                     ],
                   ),

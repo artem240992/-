@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,7 +17,7 @@ class _FakeSecureStorage extends FlutterSecureStoragePlatform {
 
   @override
   Future<String?> read(
-      {required String key, required Map<String, String> options}) async =>
+          {required String key, required Map<String, String> options}) async =>
       map[key];
 
   @override
@@ -49,7 +48,7 @@ class _FakeSecureStorage extends FlutterSecureStoragePlatform {
 
   @override
   Future<Map<String, String>> readAll(
-      {required Map<String, String> options}) async =>
+          {required Map<String, String> options}) async =>
       Map.of(map);
 
   @override
@@ -157,21 +156,21 @@ void main() {
     }
 
     testWidgets('неверный код: расшифровки нет, ничего не сохраняется',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode();
-          final validCode = storage.accessCodes.single.code;
-          final payload =
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode();
+      final validCode = storage.accessCodes.single.code;
+      final payload =
           makePayload(code: validCode, token: 'y0_Aa', clientId: 'c1');
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, 'ACC-WRNG-CODE');
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, 'ACC-WRNG-CODE');
 
-          expect(find.byType(AlertDialog), findsOneWidget,
-              reason: 'диалог остаётся открытым');
-          expect(await SyncSettings.getUrl(), isNull);
-          expect(await TokenStorage.read(), isNull);
-        });
+      expect(find.byType(AlertDialog), findsOneWidget,
+          reason: 'диалог остаётся открытым');
+      expect(await SyncSettings.getUrl(), isNull);
+      expect(await TokenStorage.read(), isNull);
+    });
 
     testWidgets('пустой код: ничего не сохраняется', (tester) async {
       final storage = AppStorage.instance;
@@ -184,7 +183,8 @@ void main() {
       expect(await SyncSettings.getUrl(), isNull);
     });
 
-    testWidgets('верный код: url, токен и ClientID сохраняются, '
+    testWidgets(
+        'верный код: url, токен и ClientID сохраняются, '
         'диалог закрывается', (tester) async {
       final storage = AppStorage.instance;
       await storage.generateAccessCode();
@@ -202,84 +202,84 @@ void main() {
     });
 
     testWidgets('код в нижнем регистре и с пробелами — принимается',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode();
-          final code = storage.accessCodes.single.code.toLowerCase();
-          // Ключ при шифровании и при расшифровке нормализуется одинаково,
-          // поэтому payload, зашифрованный строчным кодом, расшифровывается
-          // тем же кодом в верхнем регистре и наоборот.
-          final payload = makePayload(code: code, token: 'y0_Bb');
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode();
+      final code = storage.accessCodes.single.code.toLowerCase();
+      // Ключ при шифровании и при расшифровке нормализуется одинаково,
+      // поэтому payload, зашифрованный строчным кодом, расшифровывается
+      // тем же кодом в верхнем регистре и наоборот.
+      final payload = makePayload(code: code, token: 'y0_Bb');
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, '  $code  ');
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, '  $code  ');
 
-          expect(await SyncSettings.getUrl(), url);
-          expect(await TokenStorage.read(), 'y0_Bb');
-        });
+      expect(await SyncSettings.getUrl(), url);
+      expect(await TokenStorage.read(), 'y0_Bb');
+    });
 
     testWidgets('отозванный код: расшифровка проходит, применение — нет',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode();
-          final code = storage.accessCodes.single.code;
-          await storage.revokeAccessCode(code);
-          final payload = makePayload(code: code);
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode();
+      final code = storage.accessCodes.single.code;
+      await storage.revokeAccessCode(code);
+      final payload = makePayload(code: code);
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, code);
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, code);
 
-          expect(find.byType(AlertDialog), findsOneWidget,
-              reason: 'после успешной расшифровки проверяется валидность');
-          expect(await SyncSettings.getUrl(), isNull);
-        });
+      expect(find.byType(AlertDialog), findsOneWidget,
+          reason: 'после успешной расшифровки проверяется валидность');
+      expect(await SyncSettings.getUrl(), isNull);
+    });
 
     testWidgets('код, привязанный к другой ссылке: НЕ сохраняется',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage
-              .generateAccessCode(url: 'https://disk.yandex.ru/d/other');
-          final code = storage.accessCodes.single.code;
-          final payload = makePayload(link: url, code: code);
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode(url: 'https://disk.yandex.ru/d/other');
+      final code = storage.accessCodes.single.code;
+      final payload = makePayload(link: url, code: code);
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, code);
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, code);
 
-          expect(await SyncSettings.getUrl(), isNull,
-              reason: 'allowedUrl кода не совпадает со ссылкой из QR');
-        });
+      expect(await SyncSettings.getUrl(), isNull,
+          reason: 'allowedUrl кода не совпадает со ссылкой из QR');
+    });
 
     testWidgets('код, привязанный к той же ссылке: сохраняется',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode(url: url);
-          final code = storage.accessCodes.single.code;
-          final payload = makePayload(link: url, code: code);
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode(url: url);
+      final code = storage.accessCodes.single.code;
+      final payload = makePayload(link: url, code: code);
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, code);
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, code);
 
-          expect(await SyncSettings.getUrl(), url);
-        });
+      expect(await SyncSettings.getUrl(), url);
+    });
 
     testWidgets('пустые токен и ClientID не затирают существующие',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode();
-          final code = storage.accessCodes.single.code;
-          // На устройстве уже есть токен; в QR полей токена нет.
-          await TokenStorage.save('y0_Existing');
-          final payload = makePayload(code: code);
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode();
+      final code = storage.accessCodes.single.code;
+      // На устройстве уже есть токен; в QR полей токена нет.
+      await TokenStorage.save('y0_Existing');
+      final payload = makePayload(code: code);
 
-          await pumpGate(tester, payload);
-          await enterCodeAndApply(tester, code);
+      await pumpGate(tester, payload);
+      await enterCodeAndApply(tester, code);
 
-          expect(await SyncSettings.getUrl(), url);
-          expect(await TokenStorage.read(), 'y0_Existing',
-              reason: 'в QR нет токена — локальный сохраняется');
-        });
+      expect(await SyncSettings.getUrl(), url);
+      expect(await TokenStorage.read(), 'y0_Existing',
+          reason: 'в QR нет токена — локальный сохраняется');
+    });
 
-    testWidgets('новое устройство без базы кодов доверяет факту '
+    testWidgets(
+        'новое устройство без базы кодов доверяет факту '
         'расшифровки', (tester) async {
       // Кода нет в локальной базе — как на первом устройстве после
       // переустановки приложения. Расшифровка прошла: payload мог
@@ -300,7 +300,8 @@ void main() {
   });
 
   group('legacy QR (фолбэк)', () {
-    testWidgets('старый формат EXAMSYNC1 + действующий код: ссылка '
+    testWidgets(
+        'старый формат EXAMSYNC1 + действующий код: ссылка '
         'сохраняется, токен не трогается', (tester) async {
       final storage = AppStorage.instance;
       await storage.generateAccessCode();
@@ -314,22 +315,22 @@ void main() {
     });
 
     testWidgets('сырая ссылка из стороннего генератора тоже работает',
-            (tester) async {
-          final storage = AppStorage.instance;
-          await storage.generateAccessCode();
-          final code = storage.accessCodes.single.code;
+        (tester) async {
+      final storage = AppStorage.instance;
+      await storage.generateAccessCode();
+      final code = storage.accessCodes.single.code;
 
-          await pumpGate(tester, url);
-          await enterCodeAndApply(tester, code);
+      await pumpGate(tester, url);
+      await enterCodeAndApply(tester, code);
 
-          expect(await SyncSettings.getUrl(), url);
-        });
+      expect(await SyncSettings.getUrl(), url);
+    });
 
-    testWidgets('legacy-ссылка + код, привязанный к другой ссылке: '
+    testWidgets(
+        'legacy-ссылка + код, привязанный к другой ссылке: '
         'НЕ сохраняется', (tester) async {
       final storage = AppStorage.instance;
-      await storage
-          .generateAccessCode(url: 'https://disk.yandex.ru/d/other');
+      await storage.generateAccessCode(url: 'https://disk.yandex.ru/d/other');
 
       await pumpGate(tester, 'EXAMSYNC1:$url');
       await enterCodeAndApply(tester, storage.accessCodes.single.code);
@@ -356,44 +357,44 @@ void main() {
             url: link, code: code, token: token, clientId: clientId);
 
     testWidgets('подключение: настройки сохраняются, код деактивируется',
-            (tester) async {
-          final revokes = <String>[];
-          pushRevokedAcodToDisk = (code, token) async {
-            revokes.add('${code.code}|$token');
-          };
+        (tester) async {
+      final revokes = <String>[];
+      pushRevokedAcodToDisk = (code, token) async {
+        revokes.add('${code.code}|$token');
+      };
 
-          final ok = await runTransport(
-              tester, makePayload(token: 'y0_T', clientId: 'c_t'));
+      final ok = await runTransport(
+          tester, makePayload(token: 'y0_T', clientId: 'c_t'));
 
-          expect(ok, isTrue);
-          expect(await SyncSettings.getUrl(), url);
-          expect(await TokenStorage.read(), 'y0_T');
-          expect(await ConnectionSettings.getClientId(), 'c_t');
+      expect(ok, isTrue);
+      expect(await SyncSettings.getUrl(), url);
+      expect(await TokenStorage.read(), 'y0_T');
+      expect(await ConnectionSettings.getClientId(), 'c_t');
 
-          // Код появился в локальной базе сразу отозванным.
-          final stored = AppStorage.instance.accessCodes
-              .firstWhere((a) => a.code == transportCode);
-          expect(stored.revoked, isTrue);
+      // Код появился в локальной базе сразу отозванным.
+      final stored = AppStorage.instance.accessCodes
+          .firstWhere((a) => a.code == transportCode);
+      expect(stored.revoked, isTrue);
 
-          // Ревок ушёл на Диск с токеном из QR.
-          expect(revokes, ['${transportCode.toUpperCase()}|y0_T']);
+      // Ревок ушёл на Диск с токеном из QR.
+      expect(revokes, ['${transportCode.toUpperCase()}|y0_T']);
 
-          // Повторное использование запрещено.
-          expect(AppStorage.instance.isAccessCodeValid(transportCode, url),
-              isFalse);
-        });
+      // Повторное использование запрещено.
+      expect(
+          AppStorage.instance.isAccessCodeValid(transportCode, url), isFalse);
+    });
 
-    testWidgets('повторное сканирование того же QR — отказ',
-            (tester) async {
-          await runTransport(tester, makePayload());
-          final ok = await runTransport(tester, makePayload());
+    testWidgets('повторное сканирование того же QR — отказ', (tester) async {
+      await runTransport(tester, makePayload());
+      final ok = await runTransport(tester, makePayload());
 
-          expect(ok, isFalse);
-          expect(find.byType(TransportConfirmDialog), findsNothing,
-              reason: 'отказ происходит до диалога подтверждения');
-        });
+      expect(ok, isFalse);
+      expect(find.byType(TransportConfirmDialog), findsNothing,
+          reason: 'отказ происходит до диалога подтверждения');
+    });
 
-    testWidgets('два устройства: код принимает только первое, '
+    testWidgets(
+        'два устройства: код принимает только первое, '
         'второе отбивается ревоком на Диске', (tester) async {
       // ---------- УСТРОЙСТВО A (первое подключение) ----------
       // Файла .acod на Диске ещё нет — удалённая проверка «не проверено».
@@ -409,10 +410,12 @@ void main() {
       final okA = await runTransport(tester, makePayload(token: 'y0_T'));
 
       expect(okA, isTrue, reason: 'первое устройство подключается');
-      expect(pushes, [isTrue],
-          reason: 'на Диск выложен отозванный .acod');
-      expect(AppStorage.instance.accessCodes
-          .firstWhere((a) => a.code == transportCode).revoked, isTrue);
+      expect(pushes, [isTrue], reason: 'на Диск выложен отозванный .acod');
+      expect(
+          AppStorage.instance.accessCodes
+              .firstWhere((a) => a.code == transportCode)
+              .revoked,
+          isTrue);
 
       // ---------- УСТРОЙСТВО B (второе подключение) ----------
       // Полная чистка состояния: как будто это другое устройство,
@@ -421,7 +424,7 @@ void main() {
       await resetDeviceState();
 
       remoteAcodRevocationCheck = (folderUrl, code) async =>
-      pushes.isNotEmpty && pushes.last ? true : null;
+          pushes.isNotEmpty && pushes.last ? true : null;
 
       final okB = await runTransport(tester, makePayload());
 
@@ -429,93 +432,86 @@ void main() {
           reason: 'второе устройство не подключается: код уже потрачен');
       expect(await SyncSettings.getUrl(), isNull,
           reason: 'настройки не сохраняются');
-      expect(await TokenStorage.read(), isNull,
-          reason: 'токен не сохраняется');
+      expect(await TokenStorage.read(), isNull, reason: 'токен не сохраняется');
       expect(find.byType(TransportConfirmDialog), findsNothing,
           reason: 'отказ происходит до диалога подтверждения');
     });
 
     testWidgets('код отозван на Диске другим устройством — отказ',
-            (tester) async {
-          remoteAcodRevocationCheck = (folderUrl, code) async => true;
+        (tester) async {
+      remoteAcodRevocationCheck = (folderUrl, code) async => true;
 
-          final ok = await runTransport(tester, makePayload());
+      final ok = await runTransport(tester, makePayload());
 
-          expect(ok, isFalse);
-          expect(await SyncSettings.getUrl(), isNull);
-        });
+      expect(ok, isFalse);
+      expect(await SyncSettings.getUrl(), isNull);
+    });
 
-    testWidgets('пустой токен в QR не затирает существующий',
-            (tester) async {
-          await TokenStorage.save('y0_Existing');
+    testWidgets('пустой токен в QR не затирает существующий', (tester) async {
+      await TokenStorage.save('y0_Existing');
 
-          final ok = await runTransport(tester, makePayload());
+      final ok = await runTransport(tester, makePayload());
 
-          expect(ok, isTrue);
-          expect(await SyncSettings.getUrl(), url);
-          expect(await TokenStorage.read(), 'y0_Existing');
-        });
+      expect(ok, isTrue);
+      expect(await SyncSettings.getUrl(), url);
+      expect(await TokenStorage.read(), 'y0_Existing');
+    });
 
-    testWidgets('отмена подтверждения: ничего не сохраняется',
-            (tester) async {
-          bool? result;
-          await tester.pumpWidget(MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      result =
-                      await applyTransportPayload(context, makePayload());
-                    },
-                    child: const Text('GO'),
-                  ),
-                ),
+    testWidgets('отмена подтверждения: ничего не сохраняется', (tester) async {
+      bool? result;
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  result = await applyTransportPayload(context, makePayload());
+                },
+                child: const Text('GO'),
               ),
             ),
-          ));
-          await tester.tap(find.text('GO'));
-          await tester.pumpAndSettle();
+          ),
+        ),
+      ));
+      await tester.tap(find.text('GO'));
+      await tester.pumpAndSettle();
 
-          expect(find.textContaining(transportCode), findsOneWidget,
-              reason: 'в диалоге виден код доступа');
-          await tester.tap(find.text('Отмена'));
-          await tester.pumpAndSettle();
+      expect(find.textContaining(transportCode), findsOneWidget,
+          reason: 'в диалоге виден код доступа');
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
 
-          expect(result, isFalse);
-          expect(await SyncSettings.getUrl(), isNull);
-          expect(await TokenStorage.read(), isNull);
-        });
+      expect(result, isFalse);
+      expect(await SyncSettings.getUrl(), isNull);
+      expect(await TokenStorage.read(), isNull);
+    });
 
     testWidgets('TransportConfirmDialog создаётся с данными payload',
-            (tester) async {
-          await tester.pumpWidget(MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () => showDialog<bool>(
-                      context: context,
-                      builder: (_) => const TransportConfirmDialog(
-                        payload: SyncQrTransport(
-                            url: url,
-                            code: transportCode,
-                            token: '',
-                            clientId: ''),
-                      ),
-                    ),
-                    child: const Text('OPEN'),
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => showDialog<bool>(
+                  context: context,
+                  builder: (_) => const TransportConfirmDialog(
+                    payload: SyncQrTransport(
+                        url: url, code: transportCode, token: '', clientId: ''),
                   ),
                 ),
+                child: const Text('OPEN'),
               ),
             ),
-          ));
-          await tester.tap(find.text('OPEN'));
-          await tester.pumpAndSettle();
+          ),
+        ),
+      ));
+      await tester.tap(find.text('OPEN'));
+      await tester.pumpAndSettle();
 
-          expect(find.textContaining(transportCode), findsOneWidget);
-          expect(find.textContaining(url), findsOneWidget);
-        });
+      expect(find.textContaining(transportCode), findsOneWidget);
+      expect(find.textContaining(url), findsOneWidget);
+    });
   });
 
   group('isScannerSupported', () {

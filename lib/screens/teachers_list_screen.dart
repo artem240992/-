@@ -1,6 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import '../models.dart';
 import '../storage.dart';
+import '../theme.dart';
 
 /// Админский список преподавателей: имя и логин, удаление.
 class TeachersListScreen extends StatefulWidget {
@@ -11,11 +13,11 @@ class TeachersListScreen extends StatefulWidget {
 }
 
 class _TeachersListScreenState extends State<TeachersListScreen> {
-  List _teachers() => AppStorage.instance.db.students
+  List<Student> _teachers() => AppStorage.instance.db.students
       .where((s) => s.isTeacher || s.isAdmin)
       .toList();
 
-  Future<void> _remove(s) async {
+  Future<void> _remove(Student s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -28,7 +30,7 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
+              backgroundColor: AppColors.of(ctx).danger,
             ),
             child: const Text('Удалить'),
           ),
@@ -43,6 +45,7 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     final teachers = _teachers();
     return Scaffold(
       appBar: AppBar(title: const Text('Преподаватели')),
@@ -60,9 +63,9 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: c.surface,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE6E9EF)),
+                    border: Border.all(color: c.border),
                   ),
                   child: Row(
                     children: [
@@ -79,14 +82,13 @@ class _TeachersListScreenState extends State<TeachersListScreen> {
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w600)),
                             Text('Логин: ${t.login}',
-                                style: const TextStyle(
-                                    fontSize: 12.5, color: Color(0xFF64748B))),
+                                style: TextStyle(
+                                    fontSize: 12.5, color: c.textSecondary)),
                           ],
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.delete_outline,
-                            color: Color(0xFFEF4444)),
+                        icon: Icon(Icons.delete_outline, color: c.danger),
                         onPressed: () => _remove(t),
                       ),
                     ],
