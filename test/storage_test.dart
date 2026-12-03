@@ -22,11 +22,11 @@ void main() {
           await storage.load();
 
           await storage.applySyncStudents([
-            Student(
+            const Student(
               id: 'old1', login: 'ivanov', password: 'qwerty',
               name: 'Иванов И.', group: 'ИС-21', role: 'student',
             ),
-            Student(
+            const Student(
               id: 'issued1', login: 'petrov', password: '',
               name: 'Петров П.', group: 'ИС-21', role: 'student',
             ),
@@ -45,7 +45,7 @@ void main() {
           await storage.load();
 
           await storage.applySyncStudents([
-            Student(
+            const Student(
               id: 'old1', login: 'ivanov', password: 'qwerty',
               name: 'Иванов И.', group: 'ИС-21', role: 'student',
             ),
@@ -67,7 +67,7 @@ void main() {
           await storage.load();
 
           await storage.applySyncStudents([
-            Student(
+            const Student(
               id: 'issued1', login: 'petrov', password: '',
               name: 'Петров Пётр', group: 'ИС-21', role: 'student',
             ),
@@ -90,7 +90,7 @@ void main() {
       await storage.load();
 
       await storage.applySyncStudents([
-        Student(
+        const Student(
           id: 'issued1', login: 'petrov', password: '',
           name: 'Петров Пётр', group: 'ИС-21', role: 'student',
         ),
@@ -249,7 +249,7 @@ void main() {
         id: t.id,
         title: 'Обновлённый',
         questions: [
-          Question(text: '1+1?', options: ['1', '2'], correct: 1),
+          const Question(text: '1+1?', options: ['1', '2'], correct: 1),
         ],
       );
       await storage.updateTicket(updated);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:yandex_disk/yandex_disk.dart';
 import '../models.dart';
 import '../storage.dart';
@@ -53,10 +54,12 @@ class YandexDiskService {
         binaryData: bytes,
         overwrite: true,
       );
-      print('DISK UPLOAD OK: $path');
+      if (kDebugMode) debugPrint('DISK UPLOAD OK: $path');
     } on DioError catch (e) {
-      print('DISK STATUS: ${e.response?.statusCode}');
-      print('DISK BODY: ${e.response?.data}');
+      if (kDebugMode) {
+        debugPrint('DISK STATUS: ${e.response?.statusCode}');
+        debugPrint('DISK BODY: ${e.response?.data}');
+      }
       rethrow;
     }
   }
@@ -70,8 +73,8 @@ class YandexDiskService {
     await _ensureFolderExists(token, ticketsFolder);
 
     final api = YandexDiskApi(_baseUrl, token);
-    final jsonString = const JsonEncoder.withIndent('  ')
-        .convert(ticket.toJson());
+    final jsonString =
+        const JsonEncoder.withIndent('  ').convert(ticket.toJson());
     final bytes = utf8.encode(jsonString);
 
     final fileName = 'ticket_${ticket.id}.json';
@@ -83,10 +86,12 @@ class YandexDiskService {
         binaryData: bytes,
         overwrite: true,
       );
-      print('DISK TICKET UPLOAD OK: $path');
+      if (kDebugMode) debugPrint('DISK TICKET UPLOAD OK: $path');
     } on DioError catch (e) {
-      print('DISK TICKET STATUS: ${e.response?.statusCode}');
-      print('DISK TICKET BODY: ${e.response?.data}');
+      if (kDebugMode) {
+        debugPrint('DISK TICKET STATUS: ${e.response?.statusCode}');
+        debugPrint('DISK TICKET BODY: ${e.response?.data}');
+      }
       rethrow;
     }
   }
@@ -107,7 +112,7 @@ class YandexDiskService {
         'path': path,
         'permanently': 'true',
       });
-      print('DISK TICKET DELETE OK: $path');
+      if (kDebugMode) debugPrint('DISK TICKET DELETE OK: $path');
     } on DioError catch (e) {
       if (e.response?.statusCode == 404) return;
       rethrow;
@@ -126,8 +131,10 @@ class YandexDiskService {
   /// остальных устройств.
   Future<void> uploadTeacherCode(TeacherCode code) async {
     if (!code.used) {
-      print('DISK CODE UPLOAD SKIPPED: "${code.code}" not used yet — '
-          'неиспользованные коды не публикуются');
+      if (kDebugMode) {
+        debugPrint('DISK CODE UPLOAD SKIPPED: "${code.code}" not used yet — '
+            'неиспользованные коды не публикуются');
+      }
       return;
     }
 
@@ -150,10 +157,12 @@ class YandexDiskService {
         binaryData: bytes,
         overwrite: true,
       );
-      print('DISK CODE UPLOAD OK: $path');
+      if (kDebugMode) debugPrint('DISK CODE UPLOAD OK: $path');
     } on DioError catch (e) {
-      print('DISK CODE STATUS: ${e.response?.statusCode}');
-      print('DISK CODE BODY: ${e.response?.data}');
+      if (kDebugMode) {
+        debugPrint('DISK CODE STATUS: ${e.response?.statusCode}');
+        debugPrint('DISK CODE BODY: ${e.response?.data}');
+      }
       rethrow;
     }
   }
@@ -177,11 +186,13 @@ class YandexDiskService {
         'path': path,
         'permanently': 'true',
       });
-      print('DISK CODE DELETE OK: $path');
+      if (kDebugMode) debugPrint('DISK CODE DELETE OK: $path');
     } on DioError catch (e) {
       if (e.response?.statusCode == 404) return;
-      print('DISK CODE DELETE ERROR: '
-          '${e.response?.statusCode} ${e.response?.data}');
+      if (kDebugMode) {
+        debugPrint('DISK CODE DELETE ERROR: '
+            '${e.response?.statusCode} ${e.response?.data}');
+      }
       rethrow;
     }
   }
@@ -195,11 +206,13 @@ class YandexDiskService {
     ));
     try {
       await dio.put('/v1/disk/resources', queryParameters: {'path': folder});
-      print('DISK FOLDER CREATED: $folder');
+      if (kDebugMode) debugPrint('DISK FOLDER CREATED: $folder');
     } on DioError catch (e) {
       if (e.response?.statusCode != 409) {
-        print(
-            'DISK FOLDER ERROR: ${e.response?.statusCode} ${e.response?.data}');
+        if (kDebugMode) {
+          debugPrint('DISK FOLDER ERROR: '
+              '${e.response?.statusCode} ${e.response?.data}');
+        }
         rethrow;
       }
     }
@@ -260,9 +273,11 @@ class YandexDiskService {
         binaryData: bytes,
         overwrite: true,
       );
-      print('DISK ACCESS CODE UPLOAD OK: $path');
+      if (kDebugMode) debugPrint('DISK ACCESS CODE UPLOAD OK: $path');
     } on DioError catch (e) {
-      print('DISK ACCESS CODE STATUS: ${e.response?.statusCode}');
+      if (kDebugMode) {
+        debugPrint('DISK ACCESS CODE STATUS: ${e.response?.statusCode}');
+      }
       rethrow;
     }
   }
@@ -285,7 +300,7 @@ class YandexDiskService {
         'path': path,
         'permanently': 'true',
       });
-      print('DISK ACCESS CODE DELETE OK: $path');
+      if (kDebugMode) debugPrint('DISK ACCESS CODE DELETE OK: $path');
     } on DioError catch (e) {
       if (e.response?.statusCode == 404) return;
       rethrow;
@@ -317,12 +332,12 @@ class YandexDiskService {
         binaryData: bytes,
         overwrite: true,
       );
-      print('DISK ACCESS CODE REVOKE OK: $path');
+      if (kDebugMode) debugPrint('DISK ACCESS CODE REVOKE OK: $path');
     } on DioError catch (e) {
-      print('DISK ACCESS CODE REVOKE STATUS: ${e.response?.statusCode}');
+      if (kDebugMode) {
+        debugPrint('DISK ACCESS CODE REVOKE STATUS: ${e.response?.statusCode}');
+      }
       rethrow;
     }
   }
-
-
 }

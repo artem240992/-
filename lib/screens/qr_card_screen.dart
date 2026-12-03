@@ -1,10 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../services/sync_qr.dart';
 import '../services/token_storage.dart';
 import '../services/connection_settings.dart';
-import '../services/sync_settings.dart';
 import '../storage.dart';
 
 /// Полноэкранный показ QR с настройками: ссылка + токен + ClientID.
@@ -60,7 +59,7 @@ class _QrCardScreenState extends State<QrCardScreen> {
             children: [
               const Text(
                 'Этим кодом QR будет зашифрован. Тот же код вводит '
-                    'человек на втором устройстве для расшифровки.',
+                'человек на втором устройстве для расшифровки.',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -84,8 +83,7 @@ class _QrCardScreenState extends State<QrCardScreen> {
             FilledButton(
               onPressed: () {
                 final c = ctrl.text.trim().toUpperCase();
-                if (!AppStorage.instance
-                    .isAccessCodeValid(c, widget.link)) {
+                if (!AppStorage.instance.isAccessCodeValid(c, widget.link)) {
                   setLocal(() => error = 'Код недействителен для этой ссылки');
                   return;
                 }
@@ -118,8 +116,8 @@ class _QrCardScreenState extends State<QrCardScreen> {
               children: [
                 const Text(
                   'QR шифруется кодом доступа. Введите действующий ACC-код '
-                      'для этой ссылки — его же нужно будет ввести на '
-                      'принимающем устройстве.',
+                  'для этой ссылки — его же нужно будет ввести на '
+                  'принимающем устройстве.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13.5, height: 1.5),
                 ),
@@ -166,9 +164,9 @@ class _QrCardScreenState extends State<QrCardScreen> {
               const SizedBox(height: 16),
               const Text(
                 'В QR зашифрованы: ссылка, токен и ClientID. Расшифровка — '
-                    'тем же кодом доступа на втором устройстве. Покажите QR '
-                    'только тому, кому доверяете: вместе с кодом он получит '
-                    'токен с правами записи в ваш Диск.',
+                'тем же кодом доступа на втором устройстве. Покажите QR '
+                'только тому, кому доверяете: вместе с кодом он получит '
+                'токен с правами записи в ваш Диск.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, height: 1.5),
               ),

@@ -15,7 +15,7 @@ void main() {
   // Счётчик для уникальных логинов: объявлен до функции, которая его
   // использует — локальные переменные в Dart читаются только после
   // своего объявления.
-  var _counter = 0;
+  var counter = 0;
 
   /// Полный сброс хранилища: пустые prefs + повторная загрузка.
   Future<void> resetStorage() async {
@@ -29,7 +29,7 @@ void main() {
   /// Регистрирует студента с уникальным логином и возвращает его логин.
   Future<String> registerStudent({String password = 'pass1234'}) async {
     final login =
-        'change_pw_${DateTime.now().microsecondsSinceEpoch}_${_counter++}';
+        'change_pw_${DateTime.now().microsecondsSinceEpoch}_${counter++}';
     final result = await AppStorage.instance.register(
       name: 'Тестовый Студент',
       group: 'Т-101',

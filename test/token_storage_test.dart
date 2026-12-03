@@ -1,4 +1,3 @@
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -103,7 +102,7 @@ void main() {
 
       await TokenStorage.save('fresh_token');
 
-      expect(await sp.getString('yandex_oauth_token'), isNull,
+      expect(sp.getString('yandex_oauth_token'), isNull,
           reason: 'токен живёт только в secure storage');
       expect(await TokenStorage.read(), 'fresh_token');
     });
@@ -131,7 +130,7 @@ void main() {
 
       expect(secure.map['yandex_oauth_token'], 'old_token');
       final sp = await SharedPreferences.getInstance();
-      expect(await sp.getString('yandex_oauth_token'), isNull);
+      expect(sp.getString('yandex_oauth_token'), isNull);
     });
 
     test('миграция идемпотентна: второй read берёт из secure storage',
@@ -143,7 +142,7 @@ void main() {
           expect(await TokenStorage.read(), 'old_token');
 
           final sp = await SharedPreferences.getInstance();
-          expect(await sp.getString('yandex_oauth_token'), isNull,
+          expect(sp.getString('yandex_oauth_token'), isNull,
               reason: 'повторный read не должен ломаться на пустом SP');
         });
 

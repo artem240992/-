@@ -3,7 +3,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import 'package:exam_app/models.dart';
 import 'package:exam_app/storage.dart';
 import 'package:exam_app/services/public_sync_service.dart';
 

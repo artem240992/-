@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../storage.dart';
+import '../theme.dart';
 
 /// Экран смены пароля текущего пользователя.
 ///
@@ -35,7 +36,9 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(text),
-        backgroundColor: error ? Colors.red : Colors.green,
+        backgroundColor: error
+            ? AppColors.of(context).danger
+            : AppColors.of(context).success,
       ),
     );
   }
@@ -85,16 +88,16 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Сменить пароль')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          Text(
             'Для смены пароля подтвердите текущий и задайте новый '
-                '(не короче 8 символов).',
-            style: TextStyle(fontSize: 13, color: Color(0xFF64748B),
-                height: 1.5),
+            '(не короче 8 символов).',
+            style: TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -151,10 +154,10 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             onPressed: _saving ? null : _submit,
             icon: _saving
                 ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.lock_reset_outlined),
             label: const Text('Сменить пароль'),
           ),

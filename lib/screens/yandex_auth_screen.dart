@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:yandex_auth/yandex_auth.dart';
 import '../services/token_storage.dart';
 
@@ -18,12 +18,8 @@ class _YandexAuthScreenState extends State<YandexAuthScreen> {
     setState(() { _isLoading = true; _error = null; });
     try {
       final result = await _yandexAuth.signIn();
-      if (result != null) {
-        await TokenStorage.saveToken(result.token);
-        if (mounted) Navigator.pop(context, true); // Успешный вход
-      } else {
-        setState(() => _error = 'Авторизация отменена');
-      }
+      await TokenStorage.saveToken(result.token);
+      if (mounted) Navigator.pop(context, true); // Успешный вход
     } catch (e) {
       setState(() => _error = 'Ошибка: $e');
     } finally {

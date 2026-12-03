@@ -211,7 +211,7 @@ void main() {
           final storage = AppStorage.instance;
           await storage.load();
 
-          final json = '''
+          const json = '''
       [
         {"title": "Хороший", "questions": [
           {"text": "1+1?", "options": ["1", "2"], "correct": 1}
@@ -234,7 +234,7 @@ void main() {
       final storage = AppStorage.instance;
       await storage.load();
 
-      final json = '''
+      const json = '''
       [
         {"title": "", "questions": [
           {"text": "?", "options": ["a", "b"], "correct": 0}

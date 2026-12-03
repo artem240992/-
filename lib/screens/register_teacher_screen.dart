@@ -1,8 +1,9 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 
 import '../services/public_sync_service.dart';
 import '../storage.dart';
+import '../theme.dart';
 
 /// Регистрация преподавателя по одноразовому коду, выданному администратором.
 /// Коды генерируются на экране «Коды преподавателей» (для admin) и выгружаются
@@ -63,14 +64,14 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
 
     // 2. Расходуем код за логином нового преподавателя.
     final codeText = _code.text.trim().toUpperCase();
-    await storage.consumeTeacherCode(codeText,
-        _login.text.trim().toLowerCase());
+    await storage.consumeTeacherCode(
+        codeText, _login.text.trim().toLowerCase());
 
     // 3. Если на устройстве есть OAuth-токен — обновляем файл кода на Диске,
     // чтобы статус «использован» разошёлся и на другие устройства.
     try {
-      final consumed = storage.teacherCodes
-          .firstWhere((t) => t.code == codeText);
+      final consumed =
+          storage.teacherCodes.firstWhere((t) => t.code == codeText);
       await PublicSyncService.publishTeacherCode(consumed);
     } catch (e) {
       debugPrint('RegisterTeacher: не удалось обновить код на Диске: $e');
@@ -79,9 +80,9 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Преподаватель зарегистрирован. Теперь войдите.'),
-        backgroundColor: Colors.green,
+      SnackBar(
+        content: const Text('Преподаватель зарегистрирован. Теперь войдите.'),
+        backgroundColor: AppColors.of(context).success,
       ),
     );
     Navigator.of(context).pop();
@@ -90,6 +91,7 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = AppColors.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Регистрация преподавателя')),
       body: SafeArea(
@@ -114,7 +116,6 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 18),
-
                     _field(
                       ctrl: _name,
                       label: 'ФИО',
@@ -146,17 +147,17 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
                       hint: '••••',
                       obscure: true,
                       validator: (v) =>
-                      v != _password.text ? 'Пароли не совпадают' : null,
+                          v != _password.text ? 'Пароли не совпадают' : null,
                     ),
                     const SizedBox(height: 12),
                     _field(
                       ctrl: _code,
                       label: 'Код преподавателя',
                       hint: 'TCH-XXXX-XXXX',
-                      validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Введите код' : null,
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Введите код'
+                          : null,
                     ),
-
                     if (_busy) ...[
                       const SizedBox(height: 18),
                       const Center(
@@ -167,20 +168,18 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
                         ),
                       ),
                     ],
-
                     const SizedBox(height: 20),
                     FilledButton(
                       onPressed: _busy ? null : _submit,
                       child: const Text('Зарегистрироваться'),
                     ),
-
                     const SizedBox(height: 12),
                     Text(
                       'Код выдаёт администратор. Он одноразовый: '
-                          'повторно зарегистрироваться по нему не выйдет.',
+                      'повторно зарегистрироваться по нему не выйдет.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: const Color(0xFF64748B)),
+                          ?.copyWith(color: c.textSecondary),
                     ),
                   ],
                 ),
@@ -206,10 +205,10 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
           padding: const EdgeInsets.only(left: 4, bottom: 6),
           child: Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
-              color: Color(0xFF475569),
+              color: AppColors.of(context).textSecondary,
             ),
           ),
         ),
@@ -219,7 +218,7 @@ class _RegisterTeacherScreenState extends State<RegisterTeacherScreen> {
           autocorrect: false,
           decoration: InputDecoration(hintText: hint),
           validator: validator ??
-                  (v) => (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
+              (v) => (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
         ),
       ],
     );

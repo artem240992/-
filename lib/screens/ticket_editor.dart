@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../storage.dart';
+import '../theme.dart';
 import '../utils.dart';
 
 // ==================== РЕДАКТОР БИЛЕТА ====================
@@ -36,7 +37,8 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
     if (orig == null) return;
     await AppStorage.instance.updateTicket(Ticket(
       id: orig.id,
-      title: _titleCtrl.text.trim().isEmpty ? orig.title : _titleCtrl.text.trim(),
+      title:
+          _titleCtrl.text.trim().isEmpty ? orig.title : _titleCtrl.text.trim(),
       questions: _questions,
     ));
   }
@@ -72,8 +74,8 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
               child: const Text('Отмена')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить',
-                style: TextStyle(color: Color(0xFFDC2626))),
+            child: Text('Удалить',
+                style: TextStyle(color: AppColors.of(ctx).danger)),
           ),
         ],
       ),
@@ -90,9 +92,10 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     return PopScope(
       canPop: false,
-      onPopInvoked: (didPop) async {
+      onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         await _onBack();
       },
@@ -111,7 +114,7 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
             TextFormField(
               controller: _titleCtrl,
               decoration:
-              const InputDecoration(hintText: 'Например: Билет 7. Тема'),
+                  const InputDecoration(hintText: 'Например: Билет 7. Тема'),
             ),
             const SizedBox(height: 20),
             _Label('ВОПРОСЫ · ${_questions.length}'),
@@ -119,21 +122,19 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
               Container(
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: c.surface,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFE6E9EF)),
+                  border: Border.all(color: c.border),
                 ),
-                child: const Column(
+                child: Column(
                   children: [
-                    Text('📝', style: TextStyle(fontSize: 28)),
-                    SizedBox(height: 8),
+                    const Text('📝', style: TextStyle(fontSize: 28)),
+                    const SizedBox(height: 8),
                     Text(
                       'В билете пока нет вопросов.\nДобавьте первый вопрос кнопкой ниже.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF64748B),
-                          height: 1.5),
+                          fontSize: 13, color: c.textSecondary, height: 1.5),
                     ),
                   ],
                 ),
@@ -144,7 +145,7 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 9),
                   child: Material(
-                    color: Colors.white,
+                    color: c.surface,
                     borderRadius: BorderRadius.circular(14),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(14),
@@ -153,7 +154,7 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
                         padding: const EdgeInsets.all(13),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE6E9EF)),
+                          border: Border.all(color: c.border),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,18 +163,18 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
                               children: [
                                 Text(
                                   'ВОПРОС ${i + 1}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFF94A3B8),
+                                    color: c.textTertiary,
                                     letterSpacing: 0.5,
                                   ),
                                 ),
                                 const Spacer(),
                                 IconButton(
                                   onPressed: () => _deleteQuestion(i),
-                                  icon: const Icon(Icons.delete_outline,
-                                      size: 18, color: Color(0xFFDC2626)),
+                                  icon: Icon(Icons.delete_outline,
+                                      size: 18, color: c.danger),
                                   tooltip: 'Удалить',
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(),
@@ -191,9 +192,9 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
                             const SizedBox(height: 6),
                             Text(
                               'Вариантов: ${q.options.length} · правильный: '
-                                  '${kLetters[q.correct]}',
-                              style: const TextStyle(
-                                  fontSize: 11.5, color: Color(0xFF64748B)),
+                              '${kLetters[q.correct]}',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: c.textSecondary),
                             ),
                           ],
                         ),
@@ -207,8 +208,8 @@ class _TicketEditorScreenState extends State<TicketEditorScreen> {
               onPressed: _addQuestion,
               icon: const Icon(Icons.add),
               label: const Text('Добавить вопрос'),
-              style:
-              FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52)),
             ),
           ],
         ),
@@ -227,10 +228,10 @@ class _Label extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4, bottom: 6),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w700,
-          color: Color(0xFF64748B),
+          color: AppColors.of(context).textSecondary,
           letterSpacing: 0.6,
         ),
       ),
@@ -268,8 +269,8 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
   void dispose() {
     _textCtrl.dispose();
     _hintCtrl.dispose();
-    for (final c in _opts) {
-      c.dispose();
+    for (final ctrl in _opts) {
+      ctrl.dispose();
     }
     super.dispose();
   }
@@ -297,7 +298,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
       setState(() => _error = 'Введите текст вопроса');
       return;
     }
-    final opts = _opts.map((c) => c.text.trim()).toList();
+    final opts = _opts.map((o) => o.text.trim()).toList();
     if (opts.any((o) => o.isEmpty)) {
       setState(() => _error = 'Заполните все варианты ответа');
       return;
@@ -319,6 +320,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppColors.of(context);
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -353,12 +355,12 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
             padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Row(
               children: [
-                const Text(
+                Text(
                   'ВАРИАНТЫ ОТВЕТА',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF64748B),
+                    color: c.textSecondary,
                     letterSpacing: 0.6,
                   ),
                 ),
@@ -367,7 +369,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
                   'Нажмите на букву — правильный',
                   style: TextStyle(
                     fontSize: 11,
-                    color: Theme.of(context).colorScheme.primary,
+                    color: c.primary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -386,9 +388,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(
-                        color: isCorrect
-                            ? Theme.of(context).colorScheme.primary
-                            : const Color(0xFFF1F5F9),
+                        color: isCorrect ? c.primary : c.surfaceAlt,
                         shape: BoxShape.circle,
                       ),
                       alignment: Alignment.center,
@@ -397,9 +397,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
-                          color: isCorrect
-                              ? Colors.white
-                              : const Color(0xFF64748B),
+                          color: isCorrect ? Colors.white : c.textSecondary,
                         ),
                       ),
                     ),
@@ -409,13 +407,12 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
                     child: TextFormField(
                       controller: _opts[i],
                       decoration:
-                      InputDecoration(hintText: 'Вариант ${kLetters[i]}'),
+                          InputDecoration(hintText: 'Вариант ${kLetters[i]}'),
                     ),
                   ),
                   if (_opts.length > 2)
                     IconButton(
-                      icon: const Icon(Icons.close,
-                          size: 18, color: Color(0xFF94A3B8)),
+                      icon: Icon(Icons.close, size: 18, color: c.textTertiary),
                       onPressed: () => _removeOption(i),
                       tooltip: 'Удалить вариант',
                     ),
@@ -437,15 +434,14 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
               padding: const EdgeInsets.only(top: 12),
               child: Text(
                 _error!,
-                style:
-                const TextStyle(color: Color(0xFFDC2626), fontSize: 13),
+                style: TextStyle(color: c.danger, fontSize: 13),
               ),
             ),
           const SizedBox(height: 20),
           FilledButton(
             onPressed: _save,
-            style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52)),
+            style:
+                FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
             child: const Text('Сохранить вопрос'),
           ),
         ],

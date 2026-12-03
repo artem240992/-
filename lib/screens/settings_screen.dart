@@ -1,19 +1,20 @@
-import 'dart:convert';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/connection_settings.dart';
 import '../services/link_masker.dart';
 import '../services/sync_settings.dart';
 import '../services/token_storage.dart';
 import '../storage.dart';
+import '../theme.dart';
 import 'access_code_gate.dart';
 import 'qr_card_screen.dart';
 import 'teacher_codes_screen.dart';
 import 'access_codes_screen.dart';
 import 'teachers_list_screen.dart';
 import 'change_password_screen.dart';
+import 'whats_new_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -92,9 +93,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await SyncSettings.saveUrl(url);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ссылка обновлена'),
-          backgroundColor: Colors.green,
+        SnackBar(
+          content: const Text('Ссылка обновлена'),
+          backgroundColor: AppColors.of(context).success,
         ),
       );
       Navigator.pop(context);
@@ -113,7 +114,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               const Text(
                 'Для подключения к папке введите код, выданный '
-                    'администратором:',
+                'администратором:',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -143,10 +144,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (!AppStorage.instance.isAccessCodeValid(code, url)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
+        SnackBar(
+          content: const Text(
               'Код недействителен, просрочен или не подходит к этой ссылке'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
       return;
@@ -155,9 +156,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await SyncSettings.saveUrl(url);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text('Источник данных подключён'),
-          backgroundColor: Colors.green),
+      SnackBar(
+        content: const Text('Источник данных подключён'),
+        backgroundColor: AppColors.of(context).success,
+      ),
     );
     Navigator.pop(context);
   }
@@ -223,9 +225,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() => _hasClientId = true);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('ClientID сохранён'),
-        backgroundColor: Colors.green,
+      SnackBar(
+        content: const Text('ClientID сохранён'),
+        backgroundColor: AppColors.of(context).success,
       ),
     );
   }
@@ -236,11 +238,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// строку редиректа целиком — токен извлечётся автоматически.
   Future<void> _openAuthorizePage() async {
     final url = await ConnectionSettings.buildAuthorizeUrl();
+
+    // После await виджет мог быть закрыт — контекст используем
+    // только если экран ещё жив.
+    if (!mounted) return;
+
     if (url == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Сначала введите и сохраните ClientID'),
-          backgroundColor: Colors.red,
+        SnackBar(
+          content: const Text('Сначала введите и сохраните ClientID'),
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
       return;
@@ -251,7 +258,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Не удалось открыть браузер. Ссылка: $url'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
     }
@@ -279,9 +286,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Токен не принят Яндексом. Проверьте его целиком'),
-          backgroundColor: Colors.red,
+        SnackBar(
+          content:
+              const Text('Токен не принят Яндексом. Проверьте его целиком'),
+          backgroundColor: AppColors.of(context).danger,
         ),
       );
       return;
@@ -294,9 +302,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _tokenCtrl.clear();
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Токен сохранён'),
-        backgroundColor: Colors.green,
+      SnackBar(
+        content: const Text('Токен сохранён'),
+        backgroundColor: AppColors.of(context).success,
       ),
     );
   }
@@ -321,15 +329,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('Удалить токен?'),
         content: const Text(
             'Выгрузка кодов и результатов на Диск перестанет работать, '
-                'пока не будет сохранён новый токен.'),
+            'пока не будет сохранён новый токен.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Отмена')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить',
-                style: TextStyle(color: Color(0xFFDC2626))),
+            child: Text('Удалить',
+                style: TextStyle(color: AppColors.of(ctx).danger)),
           ),
         ],
       ),
@@ -352,9 +360,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() => _hasDefaultUrl = true);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Ссылка по умолчанию сохранена'),
-        backgroundColor: Colors.green,
+      SnackBar(
+        content: const Text('Ссылка по умолчанию сохранена'),
+        backgroundColor: AppColors.of(context).success,
       ),
     );
   }
@@ -365,6 +373,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    final c = AppColors.of(context);
     final user = AppStorage.instance.currentUser;
     final isTeacher = user?.isTeacher ?? false;
     final isAdmin = user?.role == 'admin';
@@ -383,15 +392,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             isAdmin
                 ? 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                'файлы билетов и студентов в формате JSON. Как '
-                'администратору, вам доступно изменение ссылки без кода '
-                'доступа.'
+                    'файлы билетов и студентов в формате JSON. Как '
+                    'администратору, вам доступно изменение ссылки без кода '
+                    'доступа.'
                 : 'Опубликованная (общедоступная) ссылка на папку, где лежат '
-                'файлы билетов и студентов в формате JSON. Подключение '
-                'возможно только по коду доступа, выданному '
-                'администратором.',
-            style: const TextStyle(
-                fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+                    'файлы билетов и студентов в формате JSON. Подключение '
+                    'возможно только по коду доступа, выданному '
+                    'администратором.',
+            style: TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
           ),
           const SizedBox(height: 14),
 
@@ -399,10 +407,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // скопировать путь нельзя — он не виден никому, кроме админа.
           if (!isAdmin && !_urlRevealed)
             Container(
-              padding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: c.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
@@ -466,17 +473,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (isAdmin) ...[
             // ---------- ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ----------
             const SizedBox(height: 24),
-            const Divider(color: Color(0xFFE6E9EF)),
+            const Divider(),
             const SizedBox(height: 8),
             const Text(
               'Подключение к Яндексу',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Настройка выполняется один раз и хранится на устройстве.',
-              style: TextStyle(
-                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+              style:
+                  TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
             ),
             const SizedBox(height: 12),
 
@@ -488,10 +495,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasClientId
                   ? 'Сохранён. Можно получить токен (шаг 2).'
                   : 'Создайте приложение на oauth.yandex.ru (платформа '
-                  '«Веб-сервисы», доступы cloud_api:disk.read и '
-                  'cloud_api:disk.write) и вставьте его ClientID.',
-              style: const TextStyle(
-                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+                      '«Веб-сервисы», доступы cloud_api:disk.read и '
+                      'cloud_api:disk.write) и вставьте его ClientID.',
+              style:
+                  TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -517,11 +524,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _hasToken
                   ? 'Токен сохранён. Выгрузка кодов и результатов работает.'
                   : 'Нажмите кнопку ниже — откроется страница Яндекса. '
-                  'Нажмите «Разрешить», скопируйте показанный токен '
-                  '(y0_AgAAAA...) — или всю адресную строку целиком — '
-                  'и вставьте в поле.',
-              style: const TextStyle(
-                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+                      'Нажмите «Разрешить», скопируйте показанный токен '
+                      '(y0_AgAAAA...) — или всю адресную строку целиком — '
+                      'и вставьте в поле.',
+              style:
+                  TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -552,9 +559,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: const Icon(Icons.delete_outline, size: 18),
                 label: const Text('Удалить токен'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFDC2626),
-                  side: const BorderSide(color: Color(0xFFFECACA)),
-                  backgroundColor: const Color(0xFFFEF2F2),
+                  foregroundColor: c.danger,
+                  side: BorderSide(color: c.dangerBorder),
+                  backgroundColor: c.dangerBg,
                 ),
               ),
 
@@ -566,11 +573,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Text(
               _hasDefaultUrl
                   ? 'Сохранена. Все новые устройства синхронизируются '
-                  'с этой папкой без ручного ввода.'
+                      'с этой папкой без ручного ввода.'
                   : 'Эту папку приложение будет использовать при синхронизации, '
-                  'пока пользователь не подключил свою.',
-              style: const TextStyle(
-                  fontSize: 13, color: Color(0xFF64748B), height: 1.5),
+                      'пока пользователь не подключил свою.',
+              style:
+                  TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -590,11 +597,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           // ---------- БЕЗОПАСНОСТЬ ----------
           const SizedBox(height: 24),
-          const Divider(color: Color(0xFFE6E9EF)),
+          const Divider(),
           const SizedBox(height: 8),
           const Text(
             'Безопасность',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+
+          // Переключатель темы: системная / светлая / тёмная.
+          // Выбор сохраняется в SharedPreferences и применяется
+          // мгновенно через ThemeController.
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.brightness_6_outlined),
+                    title: Text('Тема'),
+                    subtitle: Text(
+                      'Светлая, тёмная или как в системе',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                          value: ThemeMode.system, label: Text('Системная')),
+                      ButtonSegment(
+                          value: ThemeMode.light, label: Text('Светлая')),
+                      ButtonSegment(
+                          value: ThemeMode.dark, label: Text('Тёмная')),
+                    ],
+                    selected: {ThemeController.mode.value},
+                    onSelectionChanged: (s) => ThemeController.set(s.first),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 8),
           Card(
@@ -609,14 +653,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(
-                    builder: (_) => const ChangePasswordScreen()),
+                MaterialPageRoute(builder: (_) => const ChangePasswordScreen()),
               ),
             ),
           ),
+          const SizedBox(height: 8),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.auto_awesome),
+              title: const Text('Что нового'),
+              subtitle: const Text(
+                'Изменения в текущей версии',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => WhatsNewDialog.show(context),
+            ),
+          ),
+
           if (canManageTeacherCodes) ...[
             const SizedBox(height: 24),
-            const Divider(color: Color(0xFFE6E9EF)),
+            const Divider(),
             const SizedBox(height: 8),
             const Text(
               'Преподаватели',
@@ -630,7 +688,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды регистрации'),
                 subtitle: const Text(
                   'Создание одноразовых кодов для регистрации '
-                      'новых преподавателей',
+                  'новых преподавателей',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),
@@ -650,7 +708,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Коды доступа к папке'),
                 subtitle: const Text(
                   'Выдача кодов для подключения к ссылке на Диск '
-                      '(сроком или бессрочные)',
+                  '(сроком или бессрочные)',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: const Icon(Icons.chevron_right),

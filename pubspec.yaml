@@ -1,7 +1,7 @@
 name: exam_app
 description: Тестирование по экзаменационным билетам
 publish_to: 'none'
-version: 1.2.10+6
+version: 1.2.11+6
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -34,15 +34,16 @@ dependencies:
   sqflite_common_ffi: ^2.3.7
   
   url_launcher: ^6.3.3
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
   flutter_native_splash: ^2.4.0
-  sqflite_common_ffi: ^2.3.0
 
 # ==================== НАСТРОЙКА ИКОНКИ ====================
+  flutter_secure_storage_platform_interface: any
 flutter_launcher_icons:
   image_path: "assets/icon/app_icon.png"
   android: "launcher_icon"     # имя иконки для Android
