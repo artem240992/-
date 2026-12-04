@@ -7,6 +7,7 @@ import 'models.dart';
 import 'screens/auth_screen.dart';
 import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
+import 'screens/lessons_list_screen.dart';
 import 'storage.dart';
 import 'theme.dart';
 
@@ -46,6 +47,9 @@ class ExamApp extends StatelessWidget {
         theme: _buildTheme(Brightness.light),
         darkTheme: _buildTheme(Brightness.dark),
         themeMode: ThemeController.mode.value,
+        routes: {
+          LessonsListScreen.routeName: (_) => const LessonsListScreen(),
+        },
         home: ValueListenableBuilder<Student?>(
           valueListenable: AppStorage.instance.currentUserNotifier,
           builder: (context, user, _) {

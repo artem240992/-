@@ -4,12 +4,15 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 
 import '../models.dart';
+import '../services/database_service.dart';
 import '../services/export_service.dart';
 import '../services/public_sync_service.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
 import '../theme.dart';
 import '../utils.dart';
+import 'conduct_lesson_screen.dart';
+import 'lessons_list_screen.dart';
 import 'ticket_editor.dart';
 import 'ticket_groups_screen.dart';
 import 'settings_screen.dart';
@@ -25,7 +28,17 @@ class _TeacherHomeState extends State<TeacherHome> {
   int _index = 0;
   bool _syncing = false;
 
-  static const _titles = ['Студенты', 'Билеты', 'Результаты', 'Профиль'];
+  /// Ключ к вкладке «Занятия» — нужен, чтобы обновлять список после
+  /// сохранения/удаления занятия из дочерних экранов.
+  final GlobalKey<_LessonsTabState> _lessonsKey = GlobalKey<_LessonsTabState>();
+
+  static const _titles = [
+    'Студенты',
+    'Билеты',
+    'Занятия',
+    'Результаты',
+    'Профиль',
+  ];
 
   // ==================== СИНХРОНИЗАЦИЯ ====================
   Future<void> _syncData() async {
@@ -205,7 +218,7 @@ class _TeacherHomeState extends State<TeacherHome> {
 
         final error = await AppStorage.instance.importStudentsFromJson(content);
 
-        if (mounted) Navigator.pop(context); // Закрываем индикатор
+        if (mounted) Navigator.pop(context);
 
         if (error == null) {
           if (mounted) {
@@ -215,7 +228,7 @@ class _TeacherHomeState extends State<TeacherHome> {
                   content: const Text('Студенты успешно загружены!'),
                   backgroundColor: c.success),
             );
-            setState(() {}); // Обновляем список
+            setState(() {});
           }
         } else {
           if (mounted) {
@@ -333,8 +346,6 @@ class _TeacherHomeState extends State<TeacherHome> {
     );
     if (ok != true) return;
     await AppStorage.instance.deleteTicket(t.id);
-    // Удаляем файл билета с Диска, чтобы он не «возрождался»
-    // при следующей синхронизации. Без токена — тихо пропускаем.
     try {
       await YandexDiskService().deleteTicket(t.id);
     } catch (_) {}
@@ -374,7 +385,6 @@ class _TeacherHomeState extends State<TeacherHome> {
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
       itemCount: tickets.length + 1,
       itemBuilder: (context, i) {
-        // Первым элементом — управление доступом.
         if (i == 0) return const _TicketAccessCard();
 
         final t = tickets[i - 1];
@@ -581,6 +591,23 @@ class _TeacherHomeState extends State<TeacherHome> {
     );
   }
 
+  // ==================== ЗАНЯТИЯ ====================
+  Future<void> _openConductLesson() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const ConductLessonScreen()),
+    );
+    if (saved == true) _lessonsKey.currentState?.reload();
+  }
+
+  Future<void> _openLessonsJournal() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const LessonsListScreen()),
+    );
+    _lessonsKey.currentState?.reload();
+  }
+
   // ==================== BUILD ====================
   @override
   Widget build(BuildContext context) {
@@ -646,6 +673,14 @@ class _TeacherHomeState extends State<TeacherHome> {
             ),
             const SizedBox(width: 8),
           ],
+          if (_index == 2) ...[
+            IconButton(
+              icon: Icon(Icons.filter_list, color: c.primary),
+              onPressed: _openLessonsJournal,
+              tooltip: 'Полный журнал занятий',
+            ),
+            const SizedBox(width: 8),
+          ],
         ],
       ),
       floatingActionButton: switch (_index) {
@@ -659,6 +694,11 @@ class _TeacherHomeState extends State<TeacherHome> {
             icon: const Icon(Icons.add),
             label: const Text('Билет'),
           ),
+        2 => FloatingActionButton.extended(
+            onPressed: _openConductLesson,
+            icon: const Icon(Icons.event_note),
+            label: const Text('Занятие'),
+          ),
         _ => null,
       },
       body: IndexedStack(
@@ -666,6 +706,7 @@ class _TeacherHomeState extends State<TeacherHome> {
         children: [
           _StudentsTab(onDelete: _deleteStudent),
           _buildTicketsTab(),
+          _LessonsTab(key: _lessonsKey),
           const _TeacherResultsTab(),
           _TeacherProfileTab(user: user),
         ],
@@ -682,6 +723,10 @@ class _TeacherHomeState extends State<TeacherHome> {
               icon: Icon(Icons.menu_book_outlined),
               selectedIcon: Icon(Icons.menu_book),
               label: 'Билеты'),
+          NavigationDestination(
+              icon: Icon(Icons.event_note_outlined),
+              selectedIcon: Icon(Icons.event_note),
+              label: 'Занятия'),
           NavigationDestination(
               icon: Icon(Icons.bar_chart_outlined),
               selectedIcon: Icon(Icons.bar_chart),
@@ -983,6 +1028,189 @@ class _TeacherResultsTab extends StatelessWidget {
   }
 }
 
+// ==================== ВКЛАДКА ЗАНЯТИЙ ====================
+class _LessonsTab extends StatefulWidget {
+  const _LessonsTab({super.key});
+
+  @override
+  State<_LessonsTab> createState() => _LessonsTabState();
+}
+
+class _LessonsTabState extends State<_LessonsTab> {
+  List<Lesson> _lessons = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    setState(() => _loading = true);
+    final lessons = await DatabaseService.instance.loadLessons();
+    if (!mounted) return;
+    setState(() {
+      _lessons = lessons;
+      _loading = false;
+    });
+  }
+
+  Future<void> _edit(Lesson lesson) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+          builder: (_) => ConductLessonScreen(existingLesson: lesson)),
+    );
+    if (saved == true) reload();
+  }
+
+  Future<void> _delete(Lesson lesson) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить занятие?'),
+        content: Text(
+            '${lesson.subject} — ${lesson.group}\n${_fmtDate(lesson.date)}'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Удалить',
+                style: TextStyle(color: AppColors.of(ctx).danger)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await DatabaseService.instance.deleteLesson(lesson.id);
+      reload();
+    }
+  }
+
+  String _fmtDate(DateTime d) => '${d.day.toString().padLeft(2, '0')}.'
+      '${d.month.toString().padLeft(2, '0')}.${d.year}';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
+    if (_lessons.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+        children: [
+          const SizedBox(height: 60),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.event_note, size: 56, color: c.textTertiary),
+                const SizedBox(height: 12),
+                Text(
+                  'Занятий пока нет.\nНажмите «+ Занятие», чтобы провести первое.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: c.textSecondary, fontSize: 14, height: 1.5),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: reload,
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+        itemCount: _lessons.length,
+        itemBuilder: (context, i) {
+          final l = _lessons[i];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Material(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(16),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => _edit(l),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: c.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: c.primarySoft,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          l.date.day.toString().padLeft(2, '0'),
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: c.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${l.subject} — ${l.group}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 14.5, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${l.lessonType} · ${l.pairCount} пара(ы)', // ← НОВОЕ
+                              style: TextStyle(fontSize: 12, color: c.primary),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${_fmtDate(l.date)}  ·  '
+                              '✓ ${l.presentCount}   '
+                              '✗ ${l.absentCount}   '
+                              '⏱ ${l.lateCount}   '
+                              'ⓘ ${l.excusedCount}',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: c.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.delete_outline,
+                            color: c.danger, size: 20),
+                        onPressed: () => _delete(l),
+                        tooltip: 'Удалить',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 // ==================== ПРОФИЛЬ ====================
 class _TeacherProfileTab extends StatelessWidget {
   final Student user;
@@ -1051,6 +1279,8 @@ class _TeacherProfileTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 18),
+
+        // --- Выгрузка билетов и студентов (старая кнопка) ---
         FilledButton.icon(
           onPressed: () async {
             final err = await ExportService.exportTeacherData();
@@ -1069,7 +1299,37 @@ class _TeacherProfileTab extends StatelessWidget {
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
+        const SizedBox(height: 10), // Отступ между кнопками
+
+        // --- Выгрузка занятий (новая кнопка) ---
+        OutlinedButton.icon(
+          onPressed: () async {
+            final result = await ExportService.exportLessons();
+            if (!context.mounted) return;
+            final cc = AppColors.of(context);
+
+            // result == null означает УСПЕХ (файл сохранен без ошибок).
+            // result != null означает, что вернулась ошибка или предупреждение.
+            final isError = result != null &&
+                (result.startsWith('Ошибка') || result.startsWith('Нет'));
+
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              backgroundColor: isError ? cc.danger : cc.success,
+              content: Text(result ?? 'Занятия успешно выгружены в JSON-файл'),
+              duration: Duration(seconds: isError ? 4 : 6),
+            ));
+          },
+          icon: const Icon(Icons.event_note_outlined, size: 18),
+          label: const Text('Выгрузить занятия (JSON)'),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
         const SizedBox(height: 18),
+
+        // --- Выход ---
         OutlinedButton.icon(
           onPressed: storage.logout,
           icon: const Icon(Icons.logout, size: 18),
