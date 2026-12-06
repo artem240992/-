@@ -17,7 +17,14 @@ class WhatsNewDialog {
     version: kAppVersion,
     date: kReleaseDate,
     changes: [
-      // ==================== НОВОЕ: МОДУЛЬ ЗАНЯТИЙ ====================
+      // ==================== НОВОЕ: ЭКЗАМЕНЫ И ИНТЕРФЕЙС ====================
+      '🎲 ЭКЗАМЕНЫ И ИНТЕРФЕЙС:',
+      'Вопросы и варианты ответов теперь перемешиваются перед каждым экзаменом (защита от списывания)',
+      'Исправлена уязвимость входа: теперь под случайным логином и паролем войти невозможно',
+      'Новый красивый экран загрузки с анимацией и версией приложения',
+      'Демо-доступ на экране входа скрыт за иконкой вопроса (чтобы не загромождать интерфейс)',
+
+      // ==================== МОДУЛЬ ЗАНЯТИЙ ====================
       '📅 РАЗДЕЛ «ЗАНЯТИЯ»: Новая вкладка в нижнем меню преподавателя',
       'Удобный список проведённых занятий с быстрой статистикой (был / нет / опоздал / уважительная)',
       'Возможность редактировать и удалять созданные занятия',
@@ -71,18 +78,21 @@ class WhatsNewDialog {
                 const SizedBox(height: 6),
                 for (final ch in e.changes)
                   Padding(
-                    padding: const EdgeInsets.only(left: 12, bottom: 6), // Чуть увеличил отступ снизу для читаемости
+                    padding: const EdgeInsets.only(left: 12, bottom: 6),
                     child: Text(
-                      ch.startsWith('📅') || ch.startsWith('🔒')
-                          ? ch // Заголовки разделов выводим без маркера
+                      // Если строка начинается с эмодзи-заголовка, выводим её без маркера
+                      ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲')
+                          ? ch
                           : '• $ch',
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.4,
-                        fontWeight: ch.startsWith('📅') || ch.startsWith('🔒')
+                        // Делаем заголовки жирными
+                        fontWeight: ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲')
                             ? FontWeight.bold
                             : FontWeight.normal,
-                        color: ch.startsWith('📅') || ch.startsWith('🔒')
+                        // Заголовки красим в основной цвет, а списки — во вторичный
+                        color: ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲')
                             ? c.textPrimary
                             : c.textSecondary,
                       ),

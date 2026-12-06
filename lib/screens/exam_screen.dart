@@ -6,7 +6,6 @@ import '../models.dart';
 import '../storage.dart';
 import '../theme.dart';
 import '../utils.dart';
-import 'settings_screen.dart';
 
 class ExamScreen extends StatefulWidget {
   final Ticket ticket;
@@ -193,7 +192,6 @@ class _ExamScreenState extends State<ExamScreen> {
 
     final q = questions[_current];
     final order = _optionOrders[_current];
-    final answered = _answers.where((a) => a != null).length;
     final isLast = _current == questions.length - 1;
 
     // Подсветка таймера: последние 20% времени — жёлтый, последние 10% — красный
@@ -376,7 +374,7 @@ class _ExamScreenState extends State<ExamScreen> {
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 8),
-                          backgroundColor: c.warning.withOpacity(0.1),
+                          backgroundColor: c.warning.withValues(alpha: 0.1),
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10)),
                         ),

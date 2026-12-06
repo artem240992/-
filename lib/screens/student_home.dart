@@ -38,8 +38,6 @@ class _StudentHomeState extends State<StudentHome> {
   Future<void> _loadTickets() async {
     try {
       var list = await DatabaseService.instance.loadTickets();
-      // Показываем только билеты, открытые группе студента.
-      // Пустой allowedGroups — билет недоступен ни одной группе.
       final group = AppStorage.instance.currentUser?.group ?? '';
       if (group.isNotEmpty) {
         list = list.where((t) => t.allowedGroups.contains(group)).toList();
@@ -86,8 +84,39 @@ class _StudentHomeState extends State<StudentHome> {
   }
 
   Future<void> _startExam(Ticket ticket) async {
+    final storage = AppStorage.instance;
+    final user = storage.currentUser!;
+
+    // Ищем все попытки по этому билету
+    final ticketResults = storage
+        .resultsFor(user.id)
+        .where((r) => r.ticketId == ticket.id)
+        .toList();
+
+    if (ticketResults.isNotEmpty) {
+      // Если студент УЖЕ сдал этот билет — не пускаем
+      final hasPassed = ticketResults.any((r) => r.passed);
+      if (hasPassed) {
+        _showSnack('Вы уже успешно сдали этот билет.', isError: false);
+        return;
+      }
+
+      // Если есть ХОТЯ БЫ ОДНА разрешенная пересдача — пускаем
+      final hasRetakeAllowed = ticketResults.any((r) => r.isRetakeAllowed);
+      if (!hasRetakeAllowed) {
+        _showSnack('Ожидайте разрешения преподавателя на пересдачу.',
+            isError: true);
+        return;
+      }
+
+      // ВАЖНО: Сбрасываем разрешение, так как оно дается только на 1 раз
+      await storage.consumeRetake(user.id, ticket.id);
+    }
+
+    final shuffledTicket = ticket.shuffled();
+
     final result = await Navigator.of(context).push<ExamResult>(
-      MaterialPageRoute(builder: (_) => ExamScreen(ticket: ticket)),
+      MaterialPageRoute(builder: (_) => ExamScreen(ticket: shuffledTicket)),
     );
     if (result == null || !mounted) return;
 
@@ -98,12 +127,21 @@ class _StudentHomeState extends State<StudentHome> {
 
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ResultScreen(result: result, ticket: ticket),
+        builder: (_) => ResultScreen(result: result, ticket: shuffledTicket),
         fullscreenDialog: true,
       ),
     );
 
     if (mounted) setState(() {});
+  }
+
+  void _showSnack(String text, {required bool isError}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: isError
+          ? AppColors.of(context).danger
+          : AppColors.of(context).success,
+      content: Text(text),
+    ));
   }
 
   Future<void> _exportResults() async {
@@ -247,10 +285,19 @@ class _TicketsTab extends StatelessWidget {
         ...List.generate(tickets.length, (i) {
           final t = tickets[i];
           final b = best[t.id];
+
+          // Ищем последнюю попытку по этому билету
+          final ticketResults = results
+              .where((r) => r.ticketId == t.id)
+              .toList()
+            ..sort((a, b) => b.date.compareTo(a.date));
+          final latest = ticketResults.isNotEmpty ? ticketResults.first : null;
+
           return _TicketTile(
             number: i + 1,
             ticket: t,
             bestResult: b,
+            latestResult: latest,
             onTap: () => onStart(t),
           );
         }),
@@ -263,12 +310,14 @@ class _TicketTile extends StatelessWidget {
   final int number;
   final Ticket ticket;
   final ExamResult? bestResult;
+  final ExamResult? latestResult;
   final VoidCallback onTap;
 
   const _TicketTile({
     required this.number,
     required this.ticket,
     required this.bestResult,
+    required this.latestResult,
     required this.onTap,
   });
 
@@ -338,7 +387,7 @@ class _TicketTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _StatusBadge(result: b),
+                _StatusBadge(result: b, latestResult: latestResult),
               ],
             ),
           ),
@@ -349,9 +398,10 @@ class _TicketTile extends StatelessWidget {
 }
 
 class _StatusBadge extends StatelessWidget {
-  final ExamResult? result;
+  final ExamResult? result; // Лучший результат
+  final ExamResult? latestResult; // Последняя попытка
 
-  const _StatusBadge({required this.result});
+  const _StatusBadge({required this.result, this.latestResult});
 
   @override
   Widget build(BuildContext context) {
@@ -360,18 +410,26 @@ class _StatusBadge extends StatelessWidget {
     Color fg;
     String text;
 
-    if (result == null) {
-      bg = c.surfaceAlt;
-      fg = c.textSecondary;
-      text = 'Не начат';
-    } else if (result!.passed) {
+    if (result != null && result!.passed) {
       bg = c.successBg;
       fg = c.success;
       text = 'Сдан';
-    } else {
+    } else if (latestResult != null && latestResult!.isRetakeAllowed) {
       bg = c.dangerBg;
       fg = c.danger;
       text = 'Не сдан';
+    } else if (latestResult != null && !latestResult!.passed) {
+      bg = Colors.orange.shade100;
+      fg = Colors.orange.shade900;
+      text = 'Ожидает';
+    } else if (result != null) {
+      bg = c.dangerBg;
+      fg = c.danger;
+      text = 'Не сдан';
+    } else {
+      bg = c.surfaceAlt;
+      fg = c.textSecondary;
+      text = 'Не начат';
     }
 
     return Container(

@@ -23,7 +23,7 @@ void main() {
   Future<SyncStats> runSync() => http.runWithClient(
         () => PublicSyncService.syncFromPublicUrl(FakeYandexDisk.publicKey),
         () => disk.client(),
-  );
+      );
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -39,7 +39,11 @@ void main() {
       disk.addJson('/ticket_1.json', {
         'title': 'Билет 1',
         'questions': [
-          {'text': '2+2?', 'options': ['3', '4'], 'correct': 1},
+          {
+            'text': '2+2?',
+            'options': ['3', '4'],
+            'correct': 1
+          },
         ],
       });
 
@@ -54,13 +58,21 @@ void main() {
       disk.addJson('/ticket_bad.json', {
         'title': 'Битый',
         'questions': [
-          {'text': '?', 'options': ['a', 'b'], 'correct': 9},
+          {
+            'text': '?',
+            'options': ['a', 'b'],
+            'correct': 9
+          },
         ],
       });
       disk.addJson('/ticket_ok.json', {
         'title': 'Целый',
         'questions': [
-          {'text': '?', 'options': ['a', 'b'], 'correct': 1},
+          {
+            'text': '?',
+            'options': ['a', 'b'],
+            'correct': 1
+          },
         ],
       });
 
@@ -72,12 +84,15 @@ void main() {
     });
 
     test('файл с битым JSON не валит всю синхронизацию', () async {
-      final storage = AppStorage.instance;
       disk.addFile('/broken.json', '{ не json');
       disk.addJson('/ticket_ok.json', {
         'title': 'Целый',
         'questions': [
-          {'text': '?', 'options': ['a', 'b'], 'correct': 1},
+          {
+            'text': '?',
+            'options': ['a', 'b'],
+            'correct': 1
+          },
         ],
       });
 
@@ -93,7 +108,9 @@ void main() {
       disk.addStudentsList([
         {'login': 'petrov', 'name': 'Петров П.', 'group': 'ИС-21'},
         {
-          'login': 'sidorov', 'name': 'Сидоров С.', 'group': 'ИС-21',
+          'login': 'sidorov',
+          'name': 'Сидоров С.',
+          'group': 'ИС-21',
           'password': 'qwerty',
         },
       ]);
@@ -101,11 +118,10 @@ void main() {
       final stats = await runSync();
 
       expect(stats.students, 2);
-      final petrov =
-      storage.db.students.firstWhere((s) => s.login == 'petrov');
+      final petrov = storage.db.students.firstWhere((s) => s.login == 'petrov');
       expect(petrov.password, isEmpty, reason: 'выданный логин без пароля');
       final sidorov =
-      storage.db.students.firstWhere((s) => s.login == 'sidorov');
+          storage.db.students.firstWhere((s) => s.login == 'sidorov');
       expect(PasswordHasher.verify('qwerty', sidorov.password), isTrue);
     });
 
@@ -124,33 +140,34 @@ void main() {
   });
 
   group('Результаты', () {
-    test('результат привязывается к существующим студенту и билету',
-            () async {
-          final storage = AppStorage.instance;
+    test('результат привязывается к существующим студенту и билету', () async {
+      final storage = AppStorage.instance;
 
-          final t = await storage.createTicket('Билет 5');
-          await storage.addStudent(
-              name: 'Иванов И.', group: 'ИС-21',
-              login: 'ivanov', password: 'pass1234');
-          final student =
+      final t = await storage.createTicket('Билет 5');
+      await storage.addStudent(
+          name: 'Иванов И.',
+          group: 'ИС-21',
+          login: 'ivanov',
+          password: 'pass1234');
+      final student =
           storage.db.students.firstWhere((s) => s.login == 'ivanov');
 
-          disk.addResultFile(
-            student: {'login': 'ivanov', 'name': 'Иванов И.'},
-            ticket: {'id': t.id, 'title': t.title},
-            result: {'score': 8, 'total': 10, 'date': '2026-01-15T10:00:00'},
-          );
+      disk.addResultFile(
+        student: {'login': 'ivanov', 'name': 'Иванов И.'},
+        ticket: {'id': t.id, 'title': t.title},
+        result: {'score': 8, 'total': 10, 'date': '2026-01-15T10:00:00'},
+      );
 
-          final stats = await runSync();
+      final stats = await runSync();
 
-          expect(stats.results, 1);
-          expect(storage.db.results, hasLength(1));
-          final r = storage.db.results.first;
-          expect(r.studentId, student.id);
-          expect(r.ticketId, t.id);
-          expect(r.percent, 80);
-          expect(r.passed, isTrue);
-        });
+      expect(stats.results, 1);
+      expect(storage.db.results, hasLength(1));
+      final r = storage.db.results.first;
+      expect(r.studentId, student.id);
+      expect(r.ticketId, t.id);
+      expect(r.percent, 80);
+      expect(r.passed, isTrue);
+    });
 
     test('результат неизвестного студента не записывается', () async {
       final storage = AppStorage.instance;
@@ -178,27 +195,26 @@ void main() {
       final stats = await runSync();
 
       expect(stats.codes, 1);
-      expect(storage.teacherCodes.any((c) => c.code == 'TCH-AAAA-BBBB'),
-          isTrue);
+      expect(
+          storage.teacherCodes.any((c) => c.code == 'TCH-AAAA-BBBB'), isTrue);
     });
 
-    test('.acod: отзыв с Диска распространяется на локальный код',
-            () async {
-          final storage = AppStorage.instance;
-          final local = await storage.generateAccessCode();
-          expect(storage.isAccessCodeValid(local, 'url'), isTrue);
+    test('.acod: отзыв с Диска распространяется на локальный код', () async {
+      final storage = AppStorage.instance;
+      final local = await storage.generateAccessCode();
+      expect(storage.isAccessCodeValid(local, 'url'), isTrue);
 
-          disk.addAccessCode(AccessCode(
-            code: local,
-            createdAt: DateTime.now(),
-            revoked: true,
-          ));
+      disk.addAccessCode(AccessCode(
+        code: local,
+        createdAt: DateTime.now(),
+        revoked: true,
+      ));
 
-          await runSync();
+      await runSync();
 
-          expect(storage.isAccessCodeValid(local, 'url'), isFalse,
-              reason: 'отзыв с Диска должен дезактивировать локальный код');
-        });
+      expect(storage.isAccessCodeValid(local, 'url'), isFalse,
+          reason: 'отзыв с Диска должен дезактивировать локальный код');
+    });
 
     test('неизвестный формат игнорируется без ошибок', () async {
       disk.addJson('/other.json', {'foo': 'bar'});

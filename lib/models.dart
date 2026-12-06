@@ -17,6 +17,20 @@ class Question {
     this.hint,
   });
 
+  // --- НОВЫЙ МЕТОД: Перемешивание вариантов ответа ---
+  Question shuffled() {
+    final indices = List<int>.generate(options.length, (i) => i)..shuffle();
+    final newOptions = indices.map((i) => options[i]).toList();
+    final newCorrect = indices.indexOf(correct);
+
+    return Question(
+      text: text,
+      options: newOptions,
+      correct: newCorrect,
+      hint: hint,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'text': text,
         'options': options,
@@ -36,9 +50,6 @@ class Ticket {
   final String id;
   final String title;
   final List<Question> questions;
-
-  /// Группы, которым открыт билет. Пустой список —
-  /// билет недоступен ни одной группе.
   final List<String> allowedGroups;
 
   const Ticket({
@@ -47,6 +58,12 @@ class Ticket {
     required this.questions,
     this.allowedGroups = const [],
   });
+
+  // --- НОВЫЙ МЕТОД: Перемешивание вопросов и вариантов ---
+  Ticket shuffled() {
+    final newQuestions = questions.map((q) => q.shuffled()).toList()..shuffle();
+    return copyWith(questions: newQuestions);
+  }
 
   Ticket copyWith({
     String? id,
@@ -133,6 +150,7 @@ class ExamResult {
   final bool passed;
   final DateTime date;
   final List<int?> answers;
+  final bool isRetakeAllowed; // ← НОВОЕ
 
   const ExamResult({
     required this.id,
@@ -144,7 +162,24 @@ class ExamResult {
     required this.passed,
     required this.date,
     required this.answers,
+    this.isRetakeAllowed = false,
   });
+
+  ExamResult copyWith({
+    bool? isRetakeAllowed,
+  }) =>
+      ExamResult(
+        id: id,
+        studentId: studentId,
+        ticketId: ticketId,
+        score: score,
+        total: total,
+        percent: percent,
+        passed: passed,
+        date: date,
+        answers: answers,
+        isRetakeAllowed: isRetakeAllowed ?? this.isRetakeAllowed,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -156,6 +191,7 @@ class ExamResult {
         'passed': passed,
         'date': date.toIso8601String(),
         'answers': answers,
+        'is_retake_allowed': isRetakeAllowed,
       };
 
   factory ExamResult.fromJson(Map<String, dynamic> j) => ExamResult(
@@ -168,6 +204,7 @@ class ExamResult {
         passed: j['passed'] as bool,
         date: DateTime.parse(j['date'] as String),
         answers: (j['answers'] as List).map((e) => e as int?).toList(),
+        isRetakeAllowed: j['is_retake_allowed'] as bool? ?? false,
       );
 }
 
@@ -175,8 +212,6 @@ class ExamResult {
 // ЗАНЯТИЯ И ПОСЕЩАЕМОСТЬ
 // ============================================================================
 
-/// Статус посещения занятия.
-/// Значения `code` устойчивы к переименованиям — сохраняются в БД и JSON.
 enum AttendanceStatus {
   present('present', 'Присутствовал'),
   absent('absent', 'Отсутствовал'),
@@ -194,13 +229,11 @@ enum AttendanceStatus {
       );
 }
 
-/// Одна отметка посещения для одного ученика в одном занятии.
-/// Одна отметка посещения для одного ученика в одном занятии.
 class AttendanceRecord {
   final String studentId;
   final String studentName;
   final AttendanceStatus status;
-  final String? grade; // ← НОВОЕ: Оценка (5, 4, 3, 2, Зачёт, Н/А)
+  final String? grade;
   final String? note;
 
   const AttendanceRecord({
@@ -225,30 +258,28 @@ class AttendanceRecord {
       );
 
   Map<String, dynamic> toJson() => {
-    'student_id': studentId,
-    'student_name': studentName,
-    'status': status.code,
-    if (grade != null && grade!.isNotEmpty) 'grade': grade,
-    if (note != null && note!.isNotEmpty) 'note': note,
-  };
+        'student_id': studentId,
+        'student_name': studentName,
+        'status': status.code,
+        if (grade != null && grade!.isNotEmpty) 'grade': grade,
+        if (note != null && note!.isNotEmpty) 'note': note,
+      };
 
   factory AttendanceRecord.fromJson(Map<String, dynamic> j) => AttendanceRecord(
-    studentId: j['student_id'] as String,
-    studentName: j['student_name'] as String,
-    status: AttendanceStatus.fromCode(j['status'] as String?),
-    grade: j['grade'] as String?,
-    note: j['note'] as String?,
-  );
+        studentId: j['student_id'] as String,
+        studentName: j['student_name'] as String,
+        status: AttendanceStatus.fromCode(j['status'] as String?),
+        grade: j['grade'] as String?,
+        note: j['note'] as String?,
+      );
 }
 
-/// Проведённое занятие с отметками посещаемости.
-/// Проведённое занятие с отметками посещаемости.
 class Lesson {
   final String id;
   final String group;
   final String subject;
-  final String lessonType; // ← НОВОЕ: Вид занятия
-  final int pairCount; // ← НОВОЕ: Количество пар
+  final String lessonType;
+  final int pairCount;
   final String? teacher;
   final DateTime date;
   final String? notes;

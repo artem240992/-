@@ -54,7 +54,7 @@ class ExportService {
 
     final json = const JsonEncoder.withIndent('  ').convert(payload);
     final fileName = 'results_${student.login}_${_stamp(DateTime.now())}.json';
-    return _saveJson(fileName, json);
+    return await _saveJson(fileName, json);
   }
 
   /// Выгрузка данных преподавателя в два отдельных файла:
@@ -120,7 +120,7 @@ class ExportService {
 
       // 3. Вызываем системный диалог сохранения (аналогично билетам).
       // Пользователь сможет выбрать папку Lessons_Export или любую другую.
-      return _saveJson(fileName, json);
+      return await _saveJson(fileName, json);
     } catch (e) {
       return 'Ошибка экспорта: $e';
     }

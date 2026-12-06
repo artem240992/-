@@ -17,7 +17,7 @@ import 'qr_scan_screen.dart';
 /// Возвращает true (отозван), false (действует) или null (проверить не
 /// удалось — файла нет, сеть недоступна). В тестах подменяется заглушкой.
 Future<bool?> Function(String folderUrl, String code)
-remoteAcodRevocationCheck = _checkRemoteAcod;
+    remoteAcodRevocationCheck = _checkRemoteAcod;
 
 /// Выкладка отозванного .acod на Диск после подключения. В тестах
 /// подменяется заглушкой, чтобы не ходить в сеть.
@@ -30,7 +30,7 @@ Future<bool?> _checkRemoteAcod(String folderUrl, String code) async {
   final path = '${YandexDiskService.codesFolder}/$fileName';
   try {
     final uri = Uri.parse(
-        'https://cloud-api.yandex.net/v1/disk/public/resources/download')
+            'https://cloud-api.yandex.net/v1/disk/public/resources/download')
         .replace(queryParameters: {'public_key': folderUrl, 'path': path});
     final resp = await http.get(uri).timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) return null;
@@ -39,7 +39,7 @@ Future<bool?> _checkRemoteAcod(String folderUrl, String code) async {
     if (href == null) return null;
 
     final fileResp =
-    await http.get(Uri.parse(href)).timeout(const Duration(seconds: 20));
+        await http.get(Uri.parse(href)).timeout(const Duration(seconds: 20));
     if (fileResp.statusCode != 200) return null;
 
     final decoded = AppStorage.decodeCode(utf8.decode(fileResp.bodyBytes));
@@ -58,7 +58,7 @@ Future<bool?> _checkRemoteAcod(String folderUrl, String code) async {
 /// Поддержка камеры: Android и iOS — да, десктоп и web — нет.
 bool get isScannerSupported =>
     defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
+    defaultTargetPlatform == TargetPlatform.iOS;
 
 /// Диалог-«ворота»: расшифровывает payload QR введённым кодом доступа,
 /// затем проверяет код и сохраняет все настройки: ссылку, токен и ClientID.
@@ -80,7 +80,6 @@ class _AccessCodeGateDialogState extends State<AccessCodeGateDialog> {
   final _codeController = TextEditingController();
   String? _error;
   bool _busy = false;
-  SyncQrPayload? _decoded; // появляется после успешной расшифровки
 
   Future<bool> _apply() async {
     final code = _codeController.text.trim().toUpperCase();
@@ -117,14 +116,13 @@ class _AccessCodeGateDialogState extends State<AccessCodeGateDialog> {
       // этого кода (он же ключ шифрования). Доверяем факту расшифровки.
       // Для legacy-ссылки такого доказательства нет, а для известного,
       // но невалидного кода — тем более отказ.
-      final knownLocally = AppStorage.instance.accessCodes
-          .any((a) => a.code == code);
+      final knownLocally =
+          AppStorage.instance.accessCodes.any((a) => a.code == code);
       if (decoded == null || knownLocally) {
         if (!mounted) return false;
         setState(() {
           _busy = false;
-          _error =
-          'Код отозван, просрочен или не действует для этой ссылки';
+          _error = 'Код отозван, просрочен или не действует для этой ссылки';
         });
         return false;
       }
@@ -159,7 +157,7 @@ class _AccessCodeGateDialogState extends State<AccessCodeGateDialog> {
         children: [
           const Text(
             'В QR зашифрованы настройки синхронизации. Введите код доступа, '
-                'выданный администратором, — он расшифрует и применит их.',
+            'выданный администратором, — он расшифрует и применит их.',
             style: TextStyle(fontSize: 13.5, height: 1.4),
           ),
           const SizedBox(height: 12),
@@ -185,9 +183,9 @@ class _AccessCodeGateDialogState extends State<AccessCodeGateDialog> {
           onPressed: _busy ? null : _apply,
           child: _busy
               ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2))
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
               : const Text('Расшифровать и применить'),
         ),
       ],
@@ -217,8 +215,10 @@ class TransportConfirmDialog extends StatelessWidget {
           if (payload.hasToken)
             const Padding(
               padding: EdgeInsets.only(top: 8),
-              child: Text('В настройках также сохранены токен и ClientID '
-                  'из QR.', style: TextStyle(fontSize: 12.5)),
+              child: Text(
+                  'В настройках также сохранены токен и ClientID '
+                  'из QR.',
+                  style: TextStyle(fontSize: 12.5)),
             ),
           const SizedBox(height: 12),
           const Text('После подключения этот код деактивируется.',
@@ -243,9 +243,9 @@ class TransportConfirmDialog extends StatelessWidget {
 /// подтверждение, сохранение настроек, деактивация кода. Отдельная
 /// функция — чтобы тесты могли вызывать её напрямую, без камеры.
 Future<bool> applyTransportPayload(
-    BuildContext context,
-    SyncQrTransport payload,
-    ) async {
+  BuildContext context,
+  SyncQrTransport payload,
+) async {
   void reject(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
@@ -266,7 +266,7 @@ Future<bool> applyTransportPayload(
   //    null — проверить не удалось: не блокируем, код всё равно
   //    деактивируется на шаге 5.
   final revokedRemotely =
-  await remoteAcodRevocationCheck(payload.url, payload.code);
+      await remoteAcodRevocationCheck(payload.url, payload.code);
   if (revokedRemotely == true) {
     if (!context.mounted) return false;
     reject('Код уже использован или отозван');

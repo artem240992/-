@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart';
 
 import '../services/public_sync_service.dart';
 import '../storage.dart';

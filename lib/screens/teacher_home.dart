@@ -707,7 +707,7 @@ class _TeacherHomeState extends State<TeacherHome> {
           _StudentsTab(onDelete: _deleteStudent),
           _buildTicketsTab(),
           _LessonsTab(key: _lessonsKey),
-          const _TeacherResultsTab(),
+          const _TeacherResultsTab(), // <-- Обновлено
           _TeacherProfileTab(user: user),
         ],
       ),
@@ -930,9 +930,14 @@ class _MiniStat extends StatelessWidget {
 }
 
 // ==================== ВКЛАДКА РЕЗУЛЬТАТОВ ====================
-class _TeacherResultsTab extends StatelessWidget {
+class _TeacherResultsTab extends StatefulWidget {
   const _TeacherResultsTab();
 
+  @override
+  State<_TeacherResultsTab> createState() => _TeacherResultsTabState();
+}
+
+class _TeacherResultsTabState extends State<_TeacherResultsTab> {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
@@ -1019,6 +1024,47 @@ class _TeacherResultsTab extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (!r.passed && !r.isRetakeAllowed)
+                  IconButton(
+                    icon: Icon(Icons.lock_open, color: c.primary),
+                    tooltip: 'Разрешить пересдачу',
+                    onPressed: () async {
+                      // 1. Обновляем локально
+                      await storage.allowRetake(r.id);
+
+                      // 2. Отправляем на Яндекс.Диск
+                      try {
+                        final updatedResult =
+                            storage.db.results.firstWhere((e) => e.id == r.id);
+                        await PublicSyncService.publishRetake(updatedResult);
+                      } catch (e) {
+                        debugPrint('Ошибка отправки пересдачи на Диск: $e');
+                      }
+
+                      if (mounted) setState(() {});
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: c.success,
+                            content: Text(
+                                'Пересдача для ${student.name} разрешена и отправлена на сервер'),
+                          ),
+                        );
+                      }
+                    },
+                  )
+                else if (!r.passed && r.isRetakeAllowed)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8.0),
+                    child: Text(
+                      'Разрешено',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: c.success,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -1177,7 +1223,7 @@ class _LessonsTabState extends State<_LessonsTab> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${l.lessonType} · ${l.pairCount} пара(ы)', // ← НОВОЕ
+                              '${l.lessonType} · ${l.pairCount} пара(ы)',
                               style: TextStyle(fontSize: 12, color: c.primary),
                             ),
                             const SizedBox(height: 3),
@@ -1308,8 +1354,6 @@ class _TeacherProfileTab extends StatelessWidget {
             if (!context.mounted) return;
             final cc = AppColors.of(context);
 
-            // result == null означает УСПЕХ (файл сохранен без ошибок).
-            // result != null означает, что вернулась ошибка или предупреждение.
             final isError = result != null &&
                 (result.startsWith('Ошибка') || result.startsWith('Нет'));
 

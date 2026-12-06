@@ -9,25 +9,64 @@ import 'token_storage.dart';
 class YandexDiskService {
   static const String _baseUrl = 'https://cloud-api.yandex.net';
 
-  /// Папка результатов внутри опубликованной папки exam_data.
-  /// PublicSyncService._walk обходит дерево рекурсивно и подхватывает
-  /// result_*.json оттуда при синхронизации.
   static const String resultsFolder = '/exam_data/exam_results';
-
-  /// Папка кодов преподавателей внутри exam_data: файлы вида
-  /// TCH_XXXX_XXXX.ecod.
   static const String codesFolder = '/exam_data/code';
-
-  /// Папка билетов: файлы вида ticket_<id>.json с полем allowed_groups.
-  /// Выгружаются из экрана «Доступ билетов к группам», чтобы настройки
-  /// доступа распространялись на все устройства.
   static const String ticketsFolder = '/exam_data/tickets';
+  static const String retakesFolder = '/exam_data/retakes'; // ← ПАПКА ПЕРЕСДАЧ
 
-  /// Выгружает результат попытки. Файл анонимизирован: вместо ФИО и
-  /// группы — только логин. Публичная папка открыта любому, у кого есть
-  /// код доступа, поэтому персональные данные туда не попадают.
-  /// Привязка к студенту на принимающем устройстве происходит по логину
-  /// (PublicSyncService._parseResultFile это умеет).
+  /// Загружает обновлённый результат с флагом пересдачи на Диск.
+  Future<void> uploadRetake({
+    required ExamResult result,
+    required Ticket ticket,
+    required Student student,
+  }) async {
+    final token = await TokenStorage.getToken();
+    if (token == null || token.isEmpty) return;
+
+    await _ensureFolderExists(token, retakesFolder);
+
+    // Формат должен совпадать с тем, что ожидает PublicSyncService._parseResultFile
+    final payload = {
+      'student': {
+        'login': student.login,
+      },
+      'ticket': {
+        'id': ticket.id,
+        'title': ticket.title,
+      },
+      'result': {
+        'id': result.id,
+        'score': result.score,
+        'total': result.total,
+        'percent': result.percent,
+        'passed': result.passed,
+        'date': result.date.toIso8601String(),
+        'is_retake_allowed': result.isRetakeAllowed,
+      }
+    };
+
+    final jsonString = const JsonEncoder.withIndent('  ').convert(payload);
+    final bytes = utf8.encode(jsonString);
+    final fileName = 'retake_${result.id}.json';
+    final path = '$retakesFolder/$fileName';
+
+    final api = YandexDiskApi(_baseUrl, token);
+    try {
+      await api.uploadDiskResource(
+        path: path,
+        binaryData: bytes,
+        overwrite: true,
+      );
+      if (kDebugMode) debugPrint('DISK RETAKE UPLOAD OK: $path');
+    } on DioError catch (e) {
+      if (kDebugMode) {
+        debugPrint('DISK RETAKE STATUS: ${e.response?.statusCode}');
+        debugPrint('DISK RETAKE BODY: ${e.response?.data}');
+      }
+      rethrow;
+    }
+  }
+
   Future<void> uploadResult({
     required ExamResult result,
     required Ticket ticket,
@@ -43,7 +82,6 @@ class YandexDiskService {
     final jsonString = const JsonEncoder.withIndent('  ').convert(report);
     final bytes = utf8.encode(jsonString);
 
-    // Имя файла — без ФИО: логин + билет + метка времени.
     final fileName = 'result_${student.login}_'
         '${ticket.id}_${DateTime.now().millisecondsSinceEpoch}.json';
     final path = '$resultsFolder/$fileName';
@@ -64,8 +102,6 @@ class YandexDiskService {
     }
   }
 
-  /// Выгружает билет вместе с настройкой доступа групп.
-  /// Вызывается из экрана «Доступ билетов к группам» при сохранении.
   Future<void> uploadTicket(Ticket ticket) async {
     final token = await TokenStorage.getToken();
     if (token == null) throw Exception('Требуется авторизация в Яндексе');
@@ -96,8 +132,6 @@ class YandexDiskService {
     }
   }
 
-  /// Удаляет файл билета с Диска (при удалении билета преподавателем).
-  /// Без токена тихо ничего не делает.
   Future<void> deleteTicket(String ticketId) async {
     final token = await TokenStorage.getToken();
     if (token == null) return;
@@ -119,16 +153,6 @@ class YandexDiskService {
     }
   }
 
-  /// Выгружает регистрационный код преподавателя в /exam_data/code
-  /// файлом вида TCH_XXXX_XXXX.ecod. Содержимое — зашифрованный
-  /// (XOR + Base64) JSON кода, тем же способом, что и ссылка на папку.
-  ///
-  /// Безопасность: публикуются ТОЛЬКО использованные коды. Неиспользованный
-  /// код в публичной папке — это ключ к регистрации преподавателем, который
-  /// увидит любой, кто скачает приложение. Поэтому неиспользованный код
-  /// передаётся преподавателю напрямую (лично, в мессенджере), а на Диск
-  /// код ложится после расходования — как маркер «код потрачен» для
-  /// остальных устройств.
   Future<void> uploadTeacherCode(TeacherCode code) async {
     if (!code.used) {
       if (kDebugMode) {
@@ -167,11 +191,9 @@ class YandexDiskService {
     }
   }
 
-  /// Удаляет файл кода с Диска (при регистрации по коду и при удалении
-  /// неиспользованного кода админом).
   Future<void> deleteTeacherCode(String code) async {
     final token = await TokenStorage.getToken();
-    if (token == null) return; // нет токена — нет удаления, тихо
+    if (token == null) return;
 
     final fileName =
         '${code.replaceAll(RegExp(r'[^A-Z0-9]', caseSensitive: false), '_')}.ecod';
@@ -197,8 +219,6 @@ class YandexDiskService {
     }
   }
 
-  /// Создаёт папку на Диске, если её ещё нет. 409 = уже существует —
-  /// не ошибка.
   Future<void> _ensureFolderExists(String token, String folder) async {
     final dio = Dio(BaseOptions(
       baseUrl: _baseUrl,
@@ -218,9 +238,6 @@ class YandexDiskService {
     }
   }
 
-  /// Собирает отчёт о попытке. Анонимизирован: в блоке student — только
-  /// логин, без ФИО и группы. Подробности ответов по вопросам остаются:
-  /// сами билеты и так лежат в публичной папке, секретов здесь нет.
   Map<String, dynamic> _buildReport(
       ExamResult result, Ticket ticket, Student student) {
     final questionsDetails = <Map<String, dynamic>>[];
@@ -247,12 +264,12 @@ class YandexDiskService {
         'percent': result.percent,
         'passed': result.passed,
         'date': result.date.toIso8601String(),
+        'is_retake_allowed': result.isRetakeAllowed,
       },
       'questions_details': questionsDetails,
     };
   }
 
-  /// Выгружает код доступа в /exam_data/code файлом вида ACC_XXXX_XXXX.acod.
   Future<void> uploadAccessCode(AccessCode code) async {
     final token = await TokenStorage.getToken();
     if (token == null) throw Exception('Требуется авторизация в Яндексе');
@@ -282,7 +299,6 @@ class YandexDiskService {
     }
   }
 
-  /// Удаляет файл кода доступа (при отзыве или удалении).
   Future<void> deleteAccessCode(String code) async {
     final token = await TokenStorage.getToken();
     if (token == null) return;
@@ -307,14 +323,6 @@ class YandexDiskService {
     }
   }
 
-  /// Выкладывает отозванную копию .acod с явно переданным токеном.
-  /// Отличие от uploadAccessCode: токен не читается из хранилища, а
-  /// приходит снаружи — он может ехать внутри транспортного QR на
-  /// устройство, где свой токен ещё не настроен.
-  ///
-  /// Перезапись, а не удаление: отозванный файл доходит до всех
-  /// устройств при синхронизации (mergeRemoteAccessCode переносит
-  /// отзыв), удалённый — не расскажет никому ничего.
   Future<void> uploadAccessCodeWithToken(AccessCode code, String token) async {
     await _ensureFolderExists(token, codesFolder);
 

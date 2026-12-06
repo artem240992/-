@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../models.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
 import '../theme.dart';
@@ -76,7 +75,6 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
       await YandexDiskService()
           .uploadAccessCode(AppStorage.instance.accessCodes.last);
       if (!mounted) return;
-      final c = AppColors.of(context);
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(

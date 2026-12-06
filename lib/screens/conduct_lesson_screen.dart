@@ -57,9 +57,8 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
     super.dispose();
   }
 
-  String _fmtDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}.'
-          '${d.month.toString().padLeft(2, '0')}.${d.year}';
+  String _fmtDate(DateTime d) => '${d.day.toString().padLeft(2, '0')}.'
+      '${d.month.toString().padLeft(2, '0')}.${d.year}';
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
@@ -221,13 +220,20 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
                         Expanded(
                           flex: 2,
                           child: DropdownButtonFormField<String>(
-                            value: _lessonType,
+                            initialValue: _lessonType,
                             decoration: const InputDecoration(
                               labelText: 'Вид занятия',
                               border: OutlineInputBorder(),
                             ),
-                            items: ['Лекция', 'Практика', 'Лабораторная', 'Семинар', 'Зачёт/Экзамен']
-                                .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                            items: [
+                              'Лекция',
+                              'Практика',
+                              'Лабораторная',
+                              'Семинар',
+                              'Зачёт/Экзамен'
+                            ]
+                                .map((e) =>
+                                    DropdownMenuItem(value: e, child: Text(e)))
                                 .toList(),
                             onChanged: (v) => setState(() => _lessonType = v!),
                           ),
@@ -236,13 +242,14 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
                         Expanded(
                           flex: 1,
                           child: DropdownButtonFormField<int>(
-                            value: _pairCount,
+                            initialValue: _pairCount,
                             decoration: const InputDecoration(
                               labelText: 'Кол-во пар',
                               border: OutlineInputBorder(),
                             ),
                             items: [1, 2, 3, 4, 5, 6]
-                                .map((e) => DropdownMenuItem(value: e, child: Text('$e')))
+                                .map((e) => DropdownMenuItem(
+                                    value: e, child: Text('$e')))
                                 .toList(),
                             onChanged: (v) => setState(() => _pairCount = v!),
                           ),
@@ -252,7 +259,7 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
                     const SizedBox(height: 12),
                     // ---------- Преподаватель из списка ----------
                     DropdownButtonFormField<String>(
-                      value: _selectedTeacher,
+                      initialValue: _selectedTeacher,
                       decoration: const InputDecoration(
                         labelText: 'Преподаватель',
                         prefixIcon: Icon(Icons.person_outline),
@@ -264,9 +271,9 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
                           child: Text('Не выбран'),
                         ),
                         ..._teachers.map((t) => DropdownMenuItem(
-                          value: t.name,
-                          child: Text(t.name),
-                        )),
+                              value: t.name,
+                              child: Text(t.name),
+                            )),
                         if (_selectedTeacher != null &&
                             _teachers.every((t) => t.name != _selectedTeacher))
                           DropdownMenuItem(
@@ -311,7 +318,11 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
                     'Всего: ${_students.length}',
                     textAlign: TextAlign.end,
                     style: TextStyle(
-                      color: Theme.of(context).textTheme.bodyMedium?.color?.withValues(alpha: 0.7),
+                      color: Theme.of(context)
+                          .textTheme
+                          .bodyMedium
+                          ?.color
+                          ?.withValues(alpha: 0.7),
                     ),
                   ),
                 ),
@@ -347,18 +358,18 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
             Card(
               child: _students.isEmpty
                   ? const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'Список пуст. Загрузите из группы\nили добавьте учеников вручную.',
-                  textAlign: TextAlign.center,
-                ),
-              )
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Список пуст. Загрузите из группы\nили добавьте учеников вручную.',
+                        textAlign: TextAlign.center,
+                      ),
+                    )
                   : Column(
-                children: [
-                  for (var i = 0; i < _students.length; i++)
-                    _buildStudentRow(i, _students[i]),
-                ],
-              ),
+                      children: [
+                        for (var i = 0; i < _students.length; i++)
+                          _buildStudentRow(i, _students[i]),
+                      ],
+                    ),
             ),
             const SizedBox(height: 16),
 
@@ -383,9 +394,10 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
             onPressed: _saving ? null : _save,
             icon: _saving
                 ? const SizedBox(
-              width: 18, height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.check),
             label: Text(isEdit ? 'Сохранить изменения' : 'Сохранить занятие'),
           ),
@@ -426,7 +438,8 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
               return ChoiceChip(
                 label: Text(s.label),
                 avatar: Icon(
-                  _iconFor(s), size: 18,
+                  _iconFor(s),
+                  size: 18,
                   color: selected ? Colors.white : _colorFor(s),
                 ),
                 selected: selected,
@@ -443,26 +456,40 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
             padding: const EdgeInsets.only(top: 8),
             child: Row(
               children: [
-                Text('Оценка:', style: TextStyle(color: theme.textTheme.bodyMedium?.color)),
+                Text('Оценка:',
+                    style: TextStyle(color: theme.textTheme.bodyMedium?.color)),
                 const SizedBox(width: 10),
                 Container(
                   height: 36,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
-                    color: theme.inputDecorationTheme.fillColor ?? theme.colorScheme.surface,
+                    color: theme.inputDecorationTheme.fillColor ??
+                        theme.colorScheme.surface,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: theme.dividerColor),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String?>(
                       value: r.grade,
-                      hint: Text('Нет', style: TextStyle(fontSize: 13, color: theme.disabledColor)),
+                      hint: Text('Нет',
+                          style: TextStyle(
+                              fontSize: 13, color: theme.disabledColor)),
                       items: [
-                        const DropdownMenuItem(value: null, child: Text('Нет', style: TextStyle(fontSize: 13))),
-                        ...['5', '4', '3', '2', 'Зачёт', 'Н/А'].map((e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(e, style: const TextStyle(fontSize: 13)),
-                        )),
+                        const DropdownMenuItem(
+                            value: null,
+                            child: Text('Нет', style: TextStyle(fontSize: 13))),
+                        ...[
+                          '5',
+                          '4',
+                          '3',
+                          '2',
+                          'Зачёт',
+                          'Н/А'
+                        ].map((e) => DropdownMenuItem(
+                              value: e,
+                              child:
+                                  Text(e, style: const TextStyle(fontSize: 13)),
+                            )),
                       ],
                       onChanged: (v) => setState(() {
                         _students[index] = r.copyWith(grade: v);
@@ -480,19 +507,27 @@ class _ConductLessonScreenState extends State<ConductLessonScreen> {
 
   IconData _iconFor(AttendanceStatus s) {
     switch (s) {
-      case AttendanceStatus.present: return Icons.check_circle_outline;
-      case AttendanceStatus.absent: return Icons.cancel_outlined;
-      case AttendanceStatus.late: return Icons.access_time;
-      case AttendanceStatus.excused: return Icons.info_outline;
+      case AttendanceStatus.present:
+        return Icons.check_circle_outline;
+      case AttendanceStatus.absent:
+        return Icons.cancel_outlined;
+      case AttendanceStatus.late:
+        return Icons.access_time;
+      case AttendanceStatus.excused:
+        return Icons.info_outline;
     }
   }
 
   Color _colorFor(AttendanceStatus s) {
     switch (s) {
-      case AttendanceStatus.present: return Colors.green;
-      case AttendanceStatus.absent: return Colors.red;
-      case AttendanceStatus.late: return Colors.orange;
-      case AttendanceStatus.excused: return Colors.blue;
+      case AttendanceStatus.present:
+        return Colors.green;
+      case AttendanceStatus.absent:
+        return Colors.red;
+      case AttendanceStatus.late:
+        return Colors.orange;
+      case AttendanceStatus.excused:
+        return Colors.blue;
     }
   }
 }
