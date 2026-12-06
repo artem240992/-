@@ -592,6 +592,14 @@ class AppStorage extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Очищает все результаты конкретного студента.
+  /// Вызывается после ввода валидного кода .acod.
+  Future<void> clearStudentResults(String studentId) async {
+    db.results.removeWhere((r) => r.studentId == studentId);
+    await _persist();
+    notifyListeners();
+  }
+
   /// Разрешает студенту пересдать билет.
   Future<void> allowRetake(String resultId) async {
     final idx = db.results.indexWhere((r) => r.id == resultId);

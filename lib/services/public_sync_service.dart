@@ -148,13 +148,54 @@ class PublicSyncService {
       final body = await _downloadFile(url, f.path);
       if (body == null) continue;
 
-      final Map<String, dynamic> json;
+      final dynamic decoded;
       try {
-        json = jsonDecode(body) as Map<String, dynamic>;
+        decoded = jsonDecode(body);
       } catch (e) {
         debugPrint('YandexSync: bad json in "${f.name}": $e');
         continue;
       }
+
+      // ==================== ОБРАБОТКА МАССИВА БИЛЕТОВ ====================
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+
+          final err = JsonValidator.validateTicketJson(map);
+          if (err != null) {
+            debugPrint('YandexSync: ticket skipped in "${f.name}": $err');
+            continue;
+          }
+
+          try {
+            Ticket t = _ticketFromJson(map);
+            if (!map.containsKey('allowed_groups')) {
+              for (final existing in AppStorage.instance.db.tickets) {
+                if (existing.id == t.id) {
+                  t = t.copyWith(allowedGroups: existing.allowedGroups);
+                  break;
+                }
+              }
+            }
+            await DatabaseService.instance.saveTicket(t);
+            newTickets.add(t);
+            tickets++;
+            debugPrint('YandexSync: ticket ok in array "${f.name}"');
+          } catch (e) {
+            debugPrint('YandexSync: ticket parse error in array "${f.name}": $e');
+          }
+        }
+        continue;
+      }
+      // ===================================================================
+
+      // Обработка одиночного объекта (билет, студент, результат)
+      if (decoded is! Map<String, dynamic>) {
+        debugPrint('YandexSync: unknown format in "${f.name}"');
+        continue;
+      }
+      final json = decoded;
 
       if (json.containsKey('questions')) {
         final err = JsonValidator.validateTicketJson(json);
@@ -246,16 +287,35 @@ class PublicSyncService {
 
         final keyDigits = _digits(p.ticketKey);
         Ticket? t;
+
+        // 1. Точное совпадение по ID
         for (final tk in ticketsDb) {
-          if (tk.id == p.ticketKey ||
-              tk.title == p.ticketKey ||
-              (keyDigits.isNotEmpty &&
-                  (_digits(tk.id) == keyDigits ||
-                      _digits(tk.title) == keyDigits))) {
+          if (tk.id == p.ticketKey) {
             t = tk;
             break;
           }
         }
+
+        // 2. Точное совпадение по названию
+        if (t == null) {
+          for (final tk in ticketsDb) {
+            if (tk.title == p.ticketKey) {
+              t = tk;
+              break;
+            }
+          }
+        }
+
+        // 3. Нечеткое совпадение по цифрам
+        if (t == null && keyDigits.isNotEmpty) {
+          for (final tk in ticketsDb) {
+            if (_digits(tk.id) == keyDigits || _digits(tk.title) == keyDigits) {
+              t = tk;
+              break;
+            }
+          }
+        }
+
         if (t == null) {
           debugPrint(
               'YandexSync: result skipped, ticket "${p.ticketKey}" not found');
@@ -289,9 +349,8 @@ class PublicSyncService {
   /// Отправляет обновлённый результат с разрешением пересдачи на Диск.
   static Future<void> publishRetake(ExamResult result) async {
     final storage = AppStorage.instance;
-    // Находим студента и билет для формирования правильного JSON
     final student = storage.db.students.firstWhere(
-      (s) => s.id == result.studentId,
+          (s) => s.id == result.studentId,
       orElse: () => const Student(
         id: '',
         login: 'unknown',
@@ -348,25 +407,25 @@ class PublicSyncService {
     if (login.isEmpty && name.isEmpty) return null;
 
     final ticketKey =
-        (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
+    (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
 
     final score = _asInt(result['score']);
     final total = _asInt(result['total'] ?? result['maxScore'] ?? 0);
     final dateRaw = (result['date'] ??
-            result['finishedAt'] ??
-            result['finished_at'] ??
-            result['timestamp'] ??
-            '')
+        result['finishedAt'] ??
+        result['finished_at'] ??
+        result['timestamp'] ??
+        '')
         .toString();
     final date = DateTime.tryParse(dateRaw) ?? DateTime.now();
 
     final id = (result['id'] ??
-            'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
+        'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
         .toString();
 
     final percentRaw = result['percent'];
     final percent =
-        percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
+    percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
 
     final passedRaw = result['passed'];
     final passed = passedRaw is bool
@@ -441,7 +500,7 @@ class PublicSyncService {
       final href = (jsonDecode(resp.body) as Map<String, dynamic>)['href'];
       if (href is! String) return null;
       final fileResp =
-          await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
+      await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
       debugPrint('YandexSync: download "$path" HTTP ${fileResp.statusCode}');
       return fileResp.statusCode == 200
           ? utf8.decode(fileResp.bodyBytes)
@@ -453,34 +512,34 @@ class PublicSyncService {
   }
 
   static Student _studentFromJson(Map<String, dynamic> s) => Student(
-        id: (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
-            .toString(),
-        name: s['name'] as String? ?? 'Без имени',
-        group: (s['group'] as String?) ?? '',
-        login: (s['login'] as String?) ?? '',
-        password: (s['password'] as String?) ?? '',
-        role: (s['role'] as String?) ?? 'student',
-      );
+    id: (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
+        .toString(),
+    name: s['name'] as String? ?? 'Без имени',
+    group: (s['group'] as String?) ?? '',
+    login: (s['login'] as String?) ?? '',
+    password: (s['password'] as String?) ?? '',
+    role: (s['role'] as String?) ?? 'student',
+  );
 
   static Ticket _ticketFromJson(Map<String, dynamic> data) {
     final questions = (data['questions'] as List)
         .map((q) => Question(
-              text: q['text'] as String,
-              options: List<String>.from(q['options'] as List),
-              correct: q['correct'] as int,
-              hint: q['hint'] as String?,
-            ))
+      text: q['text'] as String,
+      options: List<String>.from(q['options'] as List),
+      correct: q['correct'] as int,
+      hint: q['hint'] as String?,
+    ))
         .toList();
     return Ticket(
       id: (data['id'] ??
-              data['title'] ??
-              'ticket_${DateTime.now().millisecondsSinceEpoch}')
+          data['title'] ??
+          'ticket_${DateTime.now().millisecondsSinceEpoch}')
           .toString(),
       title: data['title'] as String? ?? 'Билет',
       questions: questions,
       allowedGroups: (data['allowed_groups'] as List?)
-              ?.map((e) => e.toString())
-              .toList() ??
+          ?.map((e) => e.toString())
+          .toList() ??
           const [],
     );
   }

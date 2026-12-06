@@ -694,6 +694,26 @@ class _ProfileTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
+
+        // --- КНОПКА ОЧИСТКИ РЕЗУЛЬТАТОВ ---
+        if (results.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: OutlinedButton.icon(
+              onPressed: () => _showClearResultsDialog(context, user.id),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              label: const Text('Очистить результаты'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(52),
+                foregroundColor: c.danger,
+                side: BorderSide(color: c.dangerBorder),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ),
+
+        // --- ВЫХОД ---
         OutlinedButton.icon(
           onPressed: storage.logout,
           icon: const Icon(Icons.logout, size: 18),
@@ -708,6 +728,71 @@ class _ProfileTab extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  // --- ДИАЛОГ ВВОДА КОДА ---
+  void _showClearResultsDialog(BuildContext context, String studentId) {
+    final ctrl = TextEditingController();
+    final c = AppColors.of(context);
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Очистка результатов'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Введите код .acod, выданный преподавателем, чтобы удалить всю историю попыток.',
+              style: TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autocorrect: false,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(
+                labelText: 'Код .acod',
+                hintText: 'ACC-XXXX-XXXX',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final inputCode = ctrl.text.trim().toUpperCase();
+              if (inputCode.isEmpty) return;
+
+              // Проверяем, существует ли код в базе, не отозван и не истек
+              final isValid = AppStorage.instance.accessCodes.any(
+                  (a) => a.code == inputCode && !a.revoked && !a.isExpired);
+
+              if (isValid) {
+                AppStorage.instance.clearStudentResults(studentId);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  backgroundColor: c.success,
+                  content: const Text('Все результаты успешно удалены'),
+                ));
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  backgroundColor: c.danger,
+                  content: const Text('Неверный или просроченный код'),
+                ));
+              }
+            },
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
     );
   }
 }
