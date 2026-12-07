@@ -87,26 +87,45 @@ class _StudentHomeState extends State<StudentHome> {
     final storage = AppStorage.instance;
     final user = storage.currentUser!;
 
-    // Ищем все попытки по этому билету
-    final ticketResults = storage
+    // 1. Первичная проверка локальной базы
+    var ticketResults = storage
         .resultsFor(user.id)
         .where((r) => r.ticketId == ticket.id)
         .toList();
 
     if (ticketResults.isNotEmpty) {
-      // Если студент УЖЕ сдал этот билет — не пускаем
-      final hasPassed = ticketResults.any((r) => r.passed);
-      if (hasPassed) {
+      // Если уже сдал — не пускаем
+      if (ticketResults.any((r) => r.passed)) {
         _showSnack('Вы уже успешно сдали этот билет.', isError: false);
         return;
       }
 
-      // Если есть ХОТЯ БЫ ОДНА разрешенная пересдача — пускаем
-      final hasRetakeAllowed = ticketResults.any((r) => r.isRetakeAllowed);
-      if (!hasRetakeAllowed) {
-        _showSnack('Ожидайте разрешения преподавателя на пересдачу.',
-            isError: true);
-        return;
+      // Если нет разрешения на пересдачу — пробуем скачать его с Диска
+      if (!ticketResults.any((r) => r.isRetakeAllowed)) {
+        _showSnack('Проверка доступа...', isError: false);
+
+        try {
+          // Фоновая синхронизация (займет пару секунд)
+          await PublicSyncService.syncFromPublicUrl(PublicSyncService.encodedDefault);
+        } catch (_) {}
+
+        // Перечитываем базу после синхронизации
+        ticketResults = storage
+            .resultsFor(user.id)
+            .where((r) => r.ticketId == ticket.id)
+            .toList();
+
+        if (!ticketResults.any((r) => r.isRetakeAllowed)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+            _showSnack('Ожидайте разрешения преподавателя на пересдачу.',
+                isError: true);
+          }
+          return;
+        }
+
+        // Если пришло разрешение — скрываем снекбар и идем дальше
+        if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
       }
 
       // ВАЖНО: Сбрасываем разрешение, так как оно дается только на 1 раз
@@ -200,13 +219,19 @@ class _StudentHomeState extends State<StudentHome> {
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _index,
-        children: [
-          _TicketsTab(onStart: _startExam, tickets: _tickets),
-          const _HistoryTab(),
-          const _ProfileTab(),
-        ],
+      // ОБОРАЧИВАЕМ В AnimatedBuilder, ЧТОБЫ UI ОБНОВЛЯЛСЯ АВТОМАТИЧЕСКИ
+      body: AnimatedBuilder(
+        animation: AppStorage.instance,
+        builder: (context, _) {
+          return IndexedStack(
+            index: _index,
+            children: [
+              _TicketsTab(onStart: _startExam, tickets: _tickets),
+              const _HistoryTab(),
+              const _ProfileTab(),
+            ],
+          );
+        },
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
@@ -694,26 +719,6 @@ class _ProfileTab extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-
-        // --- КНОПКА ОЧИСТКИ РЕЗУЛЬТАТОВ ---
-        if (results.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: OutlinedButton.icon(
-              onPressed: () => _showClearResultsDialog(context, user.id),
-              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-              label: const Text('Очистить результаты'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                foregroundColor: c.danger,
-                side: BorderSide(color: c.dangerBorder),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-              ),
-            ),
-          ),
-
-        // --- ВЫХОД ---
         OutlinedButton.icon(
           onPressed: storage.logout,
           icon: const Icon(Icons.logout, size: 18),
@@ -728,71 +733,6 @@ class _ProfileTab extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-
-  // --- ДИАЛОГ ВВОДА КОДА ---
-  void _showClearResultsDialog(BuildContext context, String studentId) {
-    final ctrl = TextEditingController();
-    final c = AppColors.of(context);
-
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Очистка результатов'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Введите код .acod, выданный преподавателем, чтобы удалить всю историю попыток.',
-              style: TextStyle(fontSize: 13.5, height: 1.4),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              autocorrect: false,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(
-                labelText: 'Код .acod',
-                hintText: 'ACC-XXXX-XXXX',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final inputCode = ctrl.text.trim().toUpperCase();
-              if (inputCode.isEmpty) return;
-
-              // Проверяем, существует ли код в базе, не отозван и не истек
-              final isValid = AppStorage.instance.accessCodes.any(
-                  (a) => a.code == inputCode && !a.revoked && !a.isExpired);
-
-              if (isValid) {
-                AppStorage.instance.clearStudentResults(studentId);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  backgroundColor: c.success,
-                  content: const Text('Все результаты успешно удалены'),
-                ));
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  backgroundColor: c.danger,
-                  content: const Text('Неверный или просроченный код'),
-                ));
-              }
-            },
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
     );
   }
 }
