@@ -367,6 +367,9 @@ class AppStorage extends ChangeNotifier {
       expiresAt: validity == null ? null : DateTime.now().add(validity),
       allowedUrl: (url == null || url.trim().isEmpty) ? null : url.trim(),
     ));
+     // --- ОТЛАДОЧНЫЙ ВЫВОД ---
+      debugPrint('Создан код: $code, expiresAt: ${_accessCodes.last.expiresAt}, isExpired: ${_accessCodes.last.isExpired}');
+      // -----------------------
     await _persistAccessCodes();
     notifyListeners();
     return code;
