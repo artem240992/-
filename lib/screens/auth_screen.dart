@@ -67,7 +67,7 @@ class _AuthScreenState extends State<AuthScreen> {
             children: [
               const Text(
                 'Вставьте ссылку на публичную папку Яндекс Диска '
-                '(или код доступа):',
+                    '(или код доступа):',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -114,7 +114,7 @@ class _AuthScreenState extends State<AuthScreen> {
             'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}',
           ),
           backgroundColor:
-              (stats.tickets + stats.students) > 0 ? c.success : null,
+          (stats.tickets + stats.students) > 0 ? c.success : null,
         ),
       );
     } catch (e) {
@@ -139,12 +139,24 @@ class _AuthScreenState extends State<AuthScreen> {
     });
 
     final storage = AppStorage.instance;
-    final err = await storage.register(
-      name: _nameCtrl.text.trim(),
-      group: _groupCtrl.text.trim(),
-      login: _loginCtrl.text.trim(),
-      password: _passCtrl.text,
-    );
+    String? err;
+
+    // ГЛАВНОЕ ИСПРАВЛЕНИЕ: Разделяем вход и регистрацию
+    if (_isLogin) {
+      // Если открыта вкладка «Вход» — проверяем логин и пароль
+      err = await storage.login(
+        _loginCtrl.text.trim(),
+        _passCtrl.text,
+      );
+    } else {
+      // Если открыта вкладка «Регистрация» — создаем нового пользователя
+      err = await storage.register(
+        name: _nameCtrl.text.trim(),
+        group: _groupCtrl.text.trim(),
+        login: _loginCtrl.text.trim(),
+        password: _passCtrl.text,
+      );
+    }
 
     if (!mounted) return;
     setState(() {
@@ -171,6 +183,54 @@ class _AuthScreenState extends State<AuthScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const RegisterTeacherScreen()),
+    );
+  }
+
+  // --- Диалог с демо-доступом ---
+  void _showDemoAccessDialog(BuildContext context) {
+    final c = AppColors.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Демо доступ'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Для тестирования используйте:',
+                style: TextStyle(color: c.textSecondary)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: c.surfaceAlt,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.border),
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('👨‍🎓 Студент:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text('Логин: student'),
+                  Text('Пароль: 1234'),
+                  SizedBox(height: 12),
+                  Text('👨‍🏫 Преподаватель:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text('Логин: admin'),
+                  Text('Пароль: admin'),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -242,7 +302,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
 
                     // Вкладки внутри «Регистрации»: студент / преподаватель.
-                    // Видны только в режиме регистрации.
                     if (!_isLogin) ...[
                       Container(
                         padding: const EdgeInsets.all(4),
@@ -290,9 +349,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 8),
                             Text(
                               'Введите код, выданный администратором. '
-                              'Код одноразовый: после успешной регистрации '
-                              'он помечается использованным и удаляется '
-                              'из публичной папки.',
+                                  'Код одноразовый: после успешной регистрации '
+                                  'он помечается использованным и удаляется '
+                                  'из публичной папки.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
@@ -354,12 +413,12 @@ class _AuthScreenState extends State<AuthScreen> {
                         onPressed: _busy ? null : _submit,
                         child: _busy
                             ? SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: theme.colorScheme.onPrimary),
-                              )
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: theme.colorScheme.onPrimary),
+                        )
                             : Text(_isLogin ? 'Войти' : 'Зарегистрироваться'),
                       ),
                     ],
@@ -369,13 +428,13 @@ class _AuthScreenState extends State<AuthScreen> {
                       onPressed: _syncing ? null : _syncFromDisk,
                       icon: _syncing
                           ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                           : const Icon(Icons.cloud_download_outlined),
                       label:
-                          Text(_syncing ? 'Обновление...' : 'Обновить данные'),
+                      Text(_syncing ? 'Обновление...' : 'Обновить данные'),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
                         foregroundColor: c.primary,
@@ -386,32 +445,22 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 22),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: c.surface.withValues(alpha: 0.7),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: c.border),
-                      ),
-                      child: Text(
-                        'Демо-доступ\n'
-                        'Студент: student / 1234\n'
-                        'Преподаватель: admin / admin',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: c.textSecondary,
-                          height: 1.6,
-                        ),
+                    // --- Иконка вопроса вместо текста ---
+                    const SizedBox(height: 16),
+                    Center(
+                      child: IconButton(
+                        icon: Icon(Icons.help_outline, color: c.textSecondary),
+                        tooltip: 'Демо доступ',
+                        onPressed: () => _showDemoAccessDialog(context),
                       ),
                     ),
+                    const SizedBox(height: 16),
 
-                    const SizedBox(height: 22),
                     Divider(color: c.border),
                     const SizedBox(height: 10),
                     Text(
                       'Версия: $kAppVersion\n'
-                      'Дата релиза: $kReleaseDate\n',
+                          'Дата релиза: $kReleaseDate\n',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 11,
@@ -430,13 +479,13 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _field(
-    TextEditingController ctrl,
-    String label,
-    String hint, {
-    bool obscure = false,
-    TextInputAction textInputAction = TextInputAction.next,
-    ValueChanged<String>? onSubmitted,
-  }) {
+      TextEditingController ctrl,
+      String label,
+      String hint, {
+        bool obscure = false,
+        TextInputAction textInputAction = TextInputAction.next,
+        ValueChanged<String>? onSubmitted,
+      }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -458,7 +507,7 @@ class _AuthScreenState extends State<AuthScreen> {
           autocorrect: false,
           decoration: InputDecoration(hintText: hint),
           validator: (v) =>
-              (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
+          (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
         ),
       ],
     );
@@ -487,11 +536,11 @@ class _SegButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             boxShadow: active
                 ? [
-                    const BoxShadow(
-                        color: Color(0x1F0F172A),
-                        blurRadius: 4,
-                        offset: Offset(0, 1))
-                  ]
+              const BoxShadow(
+                  color: Color(0x1F0F172A),
+                  blurRadius: 4,
+                  offset: Offset(0, 1))
+            ]
                 : null,
           ),
           alignment: Alignment.center,

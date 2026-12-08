@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../models.dart';
 import '../services/yandex_disk_service.dart';
 import '../storage.dart';
 import '../theme.dart';
@@ -18,8 +17,10 @@ class AccessCodesScreen extends StatefulWidget {
 class _AccessCodesScreenState extends State<AccessCodesScreen> {
   bool _busy = false;
 
-  Future<Duration?> _pickValidity() {
-    return showModalBottomSheet<Duration>(
+  /// Возвращает Duration (если на срок), null (если бессрочно).
+  /// Бросает исключение _CancelledException, если пользователь закрыл меню.
+  Future<Duration?> _pickValidity() async {
+    final result = await showModalBottomSheet<Object>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -33,7 +34,8 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
             ListTile(
               leading: const Icon(Icons.all_inclusive),
               title: const Text('Бессрочно'),
-              onTap: () => Navigator.pop(ctx, null),
+              // Возвращаем специальный маркер вместо null
+              onTap: () => Navigator.pop(ctx, 'UNLIMITED'),
             ),
             ListTile(
               leading: const Icon(Icons.looks_one_outlined),
@@ -54,14 +56,18 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
         ),
       ),
     );
+
+    if (result == null) throw Exception('Cancelled');
+    if (result == 'UNLIMITED') return null; // Бессрочно
+    return result as Duration;
   }
 
   Future<void> _generate() async {
-    final validity = await _pickValidity();
-    if (validity == null && mounted) {
-      // null может означать и «бессрочно», и «отмена» — различаем по флагу.
-      // Для простоты: бессрочный код создаётся через отдельный пункт ниже.
-      return;
+    Duration? validity;
+    try {
+      validity = await _pickValidity();
+    } catch (_) {
+      return; // Пользователь закрыл меню
     }
     await _doGenerate(validity: validity);
   }
@@ -76,7 +82,6 @@ class _AccessCodesScreenState extends State<AccessCodesScreen> {
       await YandexDiskService()
           .uploadAccessCode(AppStorage.instance.accessCodes.last);
       if (!mounted) return;
-      final c = AppColors.of(context);
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(

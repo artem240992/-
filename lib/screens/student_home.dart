@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
@@ -18,9 +19,15 @@ class StudentHome extends StatefulWidget {
   State<StudentHome> createState() => _StudentHomeState();
 }
 
-class _StudentHomeState extends State<StudentHome> {
+class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
   int _index = 0;
   bool _syncing = false;
+  bool _syncError = false;
+  Timer? _syncTimer;
+
+  String _searchQuery = '';
+  final _searchController = TextEditingController();
+
   List<Ticket> _tickets = const [];
 
   static const _titles = [
@@ -32,14 +39,38 @@ class _StudentHomeState extends State<StudentHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadTickets();
+
+    // Автосинхронизация при запуске
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncData(silent: true);
+    });
+
+    // Периодическая синхронизация раз в 5 минут
+    _syncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      _syncData(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncData(silent: true); // Синхронизация при возврате из фона
+    }
   }
 
   Future<void> _loadTickets() async {
     try {
       var list = await DatabaseService.instance.loadTickets();
-      // Показываем только билеты, открытые группе студента.
-      // Пустой allowedGroups — билет недоступен ни одной группе.
       final group = AppStorage.instance.currentUser?.group ?? '';
       if (group.isNotEmpty) {
         list = list.where((t) => t.allowedGroups.contains(group)).toList();
@@ -51,33 +82,65 @@ class _StudentHomeState extends State<StudentHome> {
     } catch (_) {}
   }
 
-  Future<void> _syncData() async {
+  Future<void> _syncData({bool silent = false}) async {
     if (_syncing) return;
-    setState(() => _syncing = true);
-    final c = AppColors.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text('Обновление данных...'),
-          duration: Duration(minutes: 1)),
-    );
+
+    setState(() {
+      _syncing = true;
+      _syncError = false;
+    });
+
+    if (!silent) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Обновление данных...')),
+      );
+    }
+
     try {
       final stats = await PublicSyncService.syncFromPublicUrl(
           PublicSyncService.encodedDefault);
       await _loadTickets();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        backgroundColor: c.success,
-        content: Text(
-            'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}'),
-      ));
+
+      if (!silent) {
+        final c = AppColors.of(context);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: c.success,
+          content: Text(
+              'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}'),
+        ));
+      }
       setState(() {});
     } catch (e) {
       if (!mounted) return;
+      setState(() => _syncError = true);
+
+      // Улучшенная обработка ошибок
+      String errorText = 'Ошибка синхронизации';
+      final errStr = e.toString().toLowerCase();
+      if (errStr.contains('socket') ||
+          errStr.contains('internet') ||
+          errStr.contains('timeout')) {
+        errorText = 'Нет интернета. Проверьте подключение.';
+      } else if (errStr.contains('http') || errStr.contains('сервер')) {
+        errorText = 'Сервер временно недоступен. Попробуйте позже.';
+      } else if (errStr.contains('код') || errStr.contains('доступ')) {
+        errorText = 'Неверный код доступа.';
+      }
+
+      final c = AppColors.of(context);
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         backgroundColor: c.danger,
-        content: Text('Ошибка синхронизации: $e'),
+        content: Text(errorText),
+        duration: const Duration(seconds: 5),
+        action: SnackBarAction(
+          label: 'Повторить',
+          textColor: Colors.white,
+          onPressed: () => _syncData(),
+        ),
       ));
     } finally {
       _syncing = false;
@@ -86,8 +149,50 @@ class _StudentHomeState extends State<StudentHome> {
   }
 
   Future<void> _startExam(Ticket ticket) async {
+    final storage = AppStorage.instance;
+    final user = storage.currentUser!;
+
+    var ticketResults = storage
+        .resultsFor(user.id)
+        .where((r) => r.ticketId == ticket.id)
+        .toList();
+
+    if (ticketResults.isNotEmpty) {
+      if (ticketResults.any((r) => r.passed)) {
+        _showSnack('Вы уже успешно сдали этот билет.', isError: false);
+        return;
+      }
+
+      if (!ticketResults.any((r) => r.isRetakeAllowed)) {
+        _showSnack('Проверка доступа...', isError: false);
+        try {
+          await PublicSyncService.syncFromPublicUrl(
+              PublicSyncService.encodedDefault);
+        } catch (_) {}
+
+        ticketResults = storage
+            .resultsFor(user.id)
+            .where((r) => r.ticketId == ticket.id)
+            .toList();
+
+        if (!ticketResults.any((r) => r.isRetakeAllowed)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+            _showSnack('Ожидайте разрешения преподавателя на пересдачу.',
+                isError: true);
+          }
+          return;
+        }
+        if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      }
+
+      await storage.consumeRetake(user.id, ticket.id);
+    }
+
+    final shuffledTicket = ticket.shuffled();
+
     final result = await Navigator.of(context).push<ExamResult>(
-      MaterialPageRoute(builder: (_) => ExamScreen(ticket: ticket)),
+      MaterialPageRoute(builder: (_) => ExamScreen(ticket: shuffledTicket)),
     );
     if (result == null || !mounted) return;
 
@@ -98,12 +203,21 @@ class _StudentHomeState extends State<StudentHome> {
 
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ResultScreen(result: result, ticket: ticket),
+        builder: (_) => ResultScreen(result: result, ticket: shuffledTicket),
         fullscreenDialog: true,
       ),
     );
 
     if (mounted) setState(() {});
+  }
+
+  void _showSnack(String text, {required bool isError}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: isError
+          ? AppColors.of(context).danger
+          : AppColors.of(context).success,
+      content: Text(text),
+    ));
   }
 
   Future<void> _exportResults() async {
@@ -117,10 +231,37 @@ class _StudentHomeState extends State<StudentHome> {
     ));
   }
 
+  Widget _buildSearchBar() {
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
+        decoration: InputDecoration(
+          hintText: 'Поиск по билетам...',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  icon: const Icon(Icons.clear),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                )
+              : null,
+          fillColor: c.surface,
+          contentPadding: const EdgeInsets.symmetric(vertical: 0),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final user = AppStorage.instance.currentUser!;
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -143,9 +284,10 @@ class _StudentHomeState extends State<StudentHome> {
                     width: 20,
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.cloud_download),
+                : Icon(Icons.cloud_download,
+                    color: _syncError ? c.danger : null),
             tooltip: 'Обновить данные',
-            onPressed: _syncing ? null : _syncData,
+            onPressed: _syncing ? null : () => _syncData(),
           ),
           IconButton(
             icon: const Icon(Icons.file_download_outlined),
@@ -162,17 +304,36 @@ class _StudentHomeState extends State<StudentHome> {
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _index,
-        children: [
-          _TicketsTab(onStart: _startExam, tickets: _tickets),
-          const _HistoryTab(),
-          const _ProfileTab(),
-        ],
+      body: AnimatedBuilder(
+        animation: AppStorage.instance,
+        builder: (context, _) {
+          return Column(
+            children: [
+              if (_index == 0) _buildSearchBar(),
+              Expanded(
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    _TicketsTab(
+                        onStart: _startExam,
+                        tickets: _tickets,
+                        searchQuery: _searchQuery),
+                    const _HistoryTab(),
+                    const _ProfileTab(),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) => setState(() {
+          _index = i;
+          _searchController.clear();
+          _searchQuery = '';
+        }),
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.menu_book_outlined),
@@ -196,32 +357,52 @@ class _StudentHomeState extends State<StudentHome> {
 class _TicketsTab extends StatelessWidget {
   final void Function(Ticket) onStart;
   final List<Ticket> tickets;
+  final String searchQuery;
 
-  const _TicketsTab({required this.onStart, required this.tickets});
+  const _TicketsTab({
+    required this.onStart,
+    required this.tickets,
+    required this.searchQuery,
+  });
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final storage = AppStorage.instance;
     final user = storage.currentUser!;
-    final results = storage.resultsFor(user.id);
-    final best = storage.bestResultsFor(user.id);
+    final results = storage.resultsFor(user.id); // Кэш O(1)
+    final best = storage.bestResultsFor(user.id); // Кэш O(1)
 
-    final passedCount = tickets.where((t) => best[t.id]?.passed == true).length;
+    final filteredTickets = tickets
+        .where((t) =>
+            searchQuery.isEmpty || t.title.toLowerCase().contains(searchQuery))
+        .toList();
+
+    // Предвычисляем результаты по билетам один раз за O(N)
+    final resultsByTicket = <String, List<ExamResult>>{};
+    for (final r in results) {
+      resultsByTicket.putIfAbsent(r.ticketId, () => []).add(r);
+    }
+    for (final list in resultsByTicket.values) {
+      list.sort((a, b) => b.date.compareTo(a.date));
+    }
+
+    final passedCount =
+        filteredTickets.where((t) => best[t.id]?.passed == true).length;
     final avg = results.isEmpty
         ? 0
         : (results.map((r) => r.percent).reduce((a, b) => a + b) /
                 results.length)
             .round();
 
-    if (tickets.isEmpty) {
+    if (filteredTickets.isEmpty) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
         children: [
           const SizedBox(height: 80),
           Center(
             child: Text(
-              '📭\n\nДоступных билетов пока нет.\nНажмите ⛅ вверху, чтобы загрузить их с сервера.',
+              'Билеты не найдены',
               textAlign: TextAlign.center,
               style:
                   TextStyle(color: c.textSecondary, fontSize: 14, height: 1.5),
@@ -236,7 +417,9 @@ class _TicketsTab extends StatelessWidget {
       children: [
         Row(
           children: [
-            _StatCard(value: '$passedCount/${tickets.length}', label: 'Сдано'),
+            _StatCard(
+                value: '$passedCount/${filteredTickets.length}',
+                label: 'Сдано'),
             const SizedBox(width: 9),
             _StatCard(value: '${results.length}', label: 'Попыток'),
             const SizedBox(width: 9),
@@ -244,13 +427,19 @@ class _TicketsTab extends StatelessWidget {
           ],
         ),
         const _SectionTitle('Выберите билет'),
-        ...List.generate(tickets.length, (i) {
-          final t = tickets[i];
+        ...List.generate(filteredTickets.length, (i) {
+          final t = filteredTickets[i];
           final b = best[t.id];
+
+          // Используем предвычисленный Map, чтобы не сортировать каждый раз
+          final ticketResults = resultsByTicket[t.id] ?? const [];
+          final latest = ticketResults.isNotEmpty ? ticketResults.first : null;
+
           return _TicketTile(
             number: i + 1,
             ticket: t,
             bestResult: b,
+            latestResult: latest,
             onTap: () => onStart(t),
           );
         }),
@@ -263,12 +452,14 @@ class _TicketTile extends StatelessWidget {
   final int number;
   final Ticket ticket;
   final ExamResult? bestResult;
+  final ExamResult? latestResult;
   final VoidCallback onTap;
 
   const _TicketTile({
     required this.number,
     required this.ticket,
     required this.bestResult,
+    required this.latestResult,
     required this.onTap,
   });
 
@@ -338,7 +529,7 @@ class _TicketTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                _StatusBadge(result: b),
+                _StatusBadge(result: b, latestResult: latestResult),
               ],
             ),
           ),
@@ -349,9 +540,10 @@ class _TicketTile extends StatelessWidget {
 }
 
 class _StatusBadge extends StatelessWidget {
-  final ExamResult? result;
+  final ExamResult? result; // Лучший результат
+  final ExamResult? latestResult; // Последняя попытка
 
-  const _StatusBadge({required this.result});
+  const _StatusBadge({required this.result, this.latestResult});
 
   @override
   Widget build(BuildContext context) {
@@ -360,18 +552,26 @@ class _StatusBadge extends StatelessWidget {
     Color fg;
     String text;
 
-    if (result == null) {
-      bg = c.surfaceAlt;
-      fg = c.textSecondary;
-      text = 'Не начат';
-    } else if (result!.passed) {
+    if (result != null && result!.passed) {
       bg = c.successBg;
       fg = c.success;
       text = 'Сдан';
-    } else {
+    } else if (latestResult != null && latestResult!.isRetakeAllowed) {
       bg = c.dangerBg;
       fg = c.danger;
       text = 'Не сдан';
+    } else if (latestResult != null && !latestResult!.passed) {
+      bg = Colors.orange.shade100;
+      fg = Colors.orange.shade900;
+      text = 'Ожидает';
+    } else if (result != null) {
+      bg = c.dangerBg;
+      fg = c.danger;
+      text = 'Не сдан';
+    } else {
+      bg = c.surfaceAlt;
+      fg = c.textSecondary;
+      text = 'Не начат';
     }
 
     return Container(
@@ -447,7 +647,9 @@ class _HistoryTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final storage = AppStorage.instance;
-    final results = storage.resultsFor(storage.currentUser!.id)
+
+    // ВАЖНО: Делаем копию списка [...], чтобы не мутировать кэш storage.resultsFor()
+    final results = [...storage.resultsFor(storage.currentUser!.id)]
       ..sort((a, b) => b.date.compareTo(a.date));
 
     if (results.isEmpty) {

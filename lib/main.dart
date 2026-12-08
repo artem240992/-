@@ -5,39 +5,64 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'models.dart';
 import 'screens/auth_screen.dart';
+import 'screens/lessons_list_screen.dart';
+import 'screens/splash_screen.dart'; // Импорт заставки
 import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
 import 'storage.dart';
 import 'theme.dart';
+import 'services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Инициализация уведомлений
+  await NotificationService.init(); // <--- Добавьте эту строку
+
   // Настольные платформы: sqflite работает только через FFI-бэкенд.
-  // На Android блок не нужен и не мешает.
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
 
-  // Режим темы читаем до runApp: MaterialApp сразу рисуется в
-  // сохранённом режиме, без «вспышки» светлой темы при старте.
+  // Тему грузим до runApp, чтобы заставка сразу была в правильных цветах
   await ThemeController.load();
 
-  // Инициализация SDK происходит автоматически через AndroidManifest.xml.
-  // Ручной вызов initialize() больше не нужен.
-
-  await AppStorage.instance.load();
   runApp(const ExamApp());
 }
 
-class ExamApp extends StatelessWidget {
+// Делаем ExamApp стейтфулом, чтобы управлять состоянием загрузки
+class ExamApp extends StatefulWidget {
   const ExamApp({super.key});
 
   @override
+  State<ExamApp> createState() => _ExamAppState();
+}
+
+class _ExamAppState extends State<ExamApp> {
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    // Загружаем базу данных и настройки пользователя
+    await AppStorage.instance.load();
+
+    // Небольшая искусственная задержка, чтобы пользователь успел
+    // насладиться красивой анимацией (можно убрать, если не нужно)
+    await Future.delayed(const Duration(seconds: 10));
+
+    if (mounted) {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    // AnimatedBuilder перерисовывает MaterialApp при смене темы:
-    // весь интерфейс перекрашивается сразу, без перезапуска.
     return AnimatedBuilder(
       animation: ThemeController.mode,
       builder: (context, _) => MaterialApp(
@@ -46,21 +71,31 @@ class ExamApp extends StatelessWidget {
         theme: _buildTheme(Brightness.light),
         darkTheme: _buildTheme(Brightness.dark),
         themeMode: ThemeController.mode.value,
-        home: ValueListenableBuilder<Student?>(
-          valueListenable: AppStorage.instance.currentUserNotifier,
-          builder: (context, user, _) {
-            if (user == null) return const AuthScreen();
-            if (user.isTeacher || user.isAdmin) return const TeacherHome();
-            return const StudentHome();
-          },
+        routes: {
+          LessonsListScreen.routeName: (_) => const LessonsListScreen(),
+        },
+        home: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 600),
+          // Плавный переход от заставки к контенту
+          child: _isLoading
+              ? const SplashScreen()
+              : ValueListenableBuilder<Student?>(
+                  valueListenable: AppStorage.instance.currentUserNotifier,
+                  builder: (context, user, _) {
+                    if (user == null) {
+                      return const AuthScreen();
+                    }
+                    if (user.isTeacher || user.isAdmin) {
+                      return const TeacherHome();
+                    }
+                    return const StudentHome();
+                  },
+                ),
         ),
       ),
     );
   }
 
-  /// Тема по яркости. Светлая повторяет прежний дизайн дословно,
-  /// тёмная построена из той же палитры AppColors — роли цвета
-  /// совпадают, меняются только значения.
   ThemeData _buildTheme(Brightness brightness) {
     final c = brightness == Brightness.dark ? AppColors.dark : AppColors.light;
 

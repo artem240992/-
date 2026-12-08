@@ -4,11 +4,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import '../models.dart';
 import '../storage.dart';
+import 'database_service.dart';
 
 /// Экспорт данных приложения в JSON-файлы.
-/// У студента — его результаты в один файл; у преподавателя — два файла:
-/// студенты отдельно, билеты (со всеми настройками, включая
-/// allowed_groups) отдельно.
 class ExportService {
   /// Сохраняет JSON-строку в файл через системный диалог.
   /// Возвращает null при успехе или текст ошибки.
@@ -55,15 +53,12 @@ class ExportService {
     };
 
     final json = const JsonEncoder.withIndent('  ').convert(payload);
-    final fileName =
-        'results_${student.login}_${_stamp(DateTime.now())}.json';
-    return _saveJson(fileName, json);
+    final fileName = 'results_${student.login}_${_stamp(DateTime.now())}.json';
+    return await _saveJson(fileName, json);
   }
 
   /// Выгрузка данных преподавателя в два отдельных файла:
   /// студенты (без паролей) и билеты со всеми настройками.
-  /// Возвращает null при успехе или текст ошибки с указанием,
-  /// какой именно файл не сохранился.
   static Future<String?> exportTeacherData() async {
     final db = AppStorage.instance.db;
     final stamp = _stamp(DateTime.now());
@@ -101,6 +96,34 @@ class ExportService {
     if (ticketsErr != null) return 'Билеты: $ticketsErr';
 
     return null;
+  }
+
+  /// Выгрузка всех проведённых занятий (журнала посещаемости).
+  /// Сохраняется в отдельный файл lessons_...json.
+  static Future<String?> exportLessons() async {
+    try {
+      // 1. Получаем все занятия из SQLite базы
+      final lessons = await DatabaseService.instance.loadLessons();
+
+      if (lessons.isEmpty) {
+        return 'Нет занятий для экспорта';
+      }
+
+      // 2. Формируем красивый JSON
+      final payload = {
+        'exported_at': DateTime.now().toIso8601String(),
+        'lessons': lessons.map((l) => l.toJson()).toList(),
+      };
+
+      final json = const JsonEncoder.withIndent('  ').convert(payload);
+      final fileName = 'lessons_${_stamp(DateTime.now())}.json';
+
+      // 3. Вызываем системный диалог сохранения (аналогично билетам).
+      // Пользователь сможет выбрать папку Lessons_Export или любую другую.
+      return await _saveJson(fileName, json);
+    } catch (e) {
+      return 'Ошибка экспорта: $e';
+    }
   }
 
   /// Метка времени для имени файла: 2026-11-30_15-28.
