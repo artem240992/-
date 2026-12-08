@@ -11,9 +11,13 @@ import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
 import 'storage.dart';
 import 'theme.dart';
+import 'services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Инициализация уведомлений
+  await NotificationService.init(); // <--- Добавьте эту строку
 
   // Настольные платформы: sqflite работает только через FFI-бэкенд.
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {

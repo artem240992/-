@@ -1,7 +1,7 @@
 name: exam_app
 description: Тестирование по экзаменационным билетам
 publish_to: 'none'
-version: 1.2.11+6
+version: 1.2.12+6
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -26,6 +26,7 @@ dependencies:
   crypto: ^3.0.3
   mobile_scanner: ^5.2.3   # сканирование (Android/iOS)
   qr_flutter: ^4.1.0       # генерация QR для показа
+  flutter_local_notifications: ^17.2.2
   
   # Пин sqlite3 к 2.x: версия 3.x на сборке качает libsqlite3 с GitHub
   # и падает при проблемах с сетью/сертификатами. Связка 2.x не требует

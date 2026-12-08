@@ -13,6 +13,7 @@ import 'connection_settings.dart';
 
 class PublicSyncService {
   static const _base = 'https://cloud-api.yandex.net/v1/disk/public/resources';
+  static bool isTestMode = false;
 
   static const _encodedDefault =
       'DQwVHUEKHRkBERIGHElTWAEdGUNARR1SSjNYLnRDek8/GwcaRQlV';
@@ -57,6 +58,12 @@ class PublicSyncService {
   }
 
   static Future<SyncStats> syncFromPublicUrl(String input) async {
+    // ==================== ДОБАВЛЕНО ====================
+    if (isTestMode) {
+      return const SyncStats(tickets: 0, students: 0, results: 0, codes: 0);
+    }
+    // ====================================================
+
     final url = _decodeLink(input.trim());
     if (url.isEmpty || !url.startsWith('http')) {
       throw Exception('Неверный код доступа');
@@ -519,6 +526,10 @@ class PublicSyncService {
     login: (s['login'] as String?) ?? '',
     password: (s['password'] as String?) ?? '',
     role: (s['role'] as String?) ?? 'student',
+    allowedGroups: (s['allowed_groups'] as List?)
+        ?.map((e) => e.toString())
+        .toList() ??
+        const [],
   );
 
   static Ticket _ticketFromJson(Map<String, dynamic> data) {

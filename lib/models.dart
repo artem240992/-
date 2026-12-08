@@ -105,6 +105,7 @@ class Student {
   final String group;
   final String role;
   final bool isPro;
+  final List<String> allowedGroups; // для преподавателей
 
   const Student({
     required this.id,
@@ -114,30 +115,36 @@ class Student {
     required this.group,
     required this.role,
     this.isPro = false,
+    this.allowedGroups = const [],
   });
 
   bool get isTeacher => role == 'teacher';
   bool get isAdmin => role == 'admin';
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'login': login,
-        'password': password,
-        'name': name,
-        'group': group,
-        'role': role,
-        'isPro': isPro,
-      };
+    'id': id,
+    'login': login,
+    'password': password,
+    'name': name,
+    'group': group,
+    'role': role,
+    'isPro': isPro,
+    'allowed_groups': allowedGroups,
+  };
 
   factory Student.fromJson(Map<String, dynamic> j) => Student(
-        id: j['id'] as String,
-        login: j['login'] as String,
-        password: j['password'] as String,
-        name: j['name'] as String,
-        group: j['group'] as String,
-        role: j['role'] as String,
-        isPro: j['isPro'] as bool? ?? false,
-      );
+    id: j['id'] as String,
+    login: j['login'] as String,
+    password: j['password'] as String,
+    name: j['name'] as String,
+    group: j['group'] as String,
+    role: j['role'] as String,
+    isPro: j['isPro'] as bool? ?? false,
+    allowedGroups: (j['allowed_groups'] as List?)
+        ?.map((e) => e.toString())
+        .toList() ??
+        const [],
+  );
 }
 
 class ExamResult {

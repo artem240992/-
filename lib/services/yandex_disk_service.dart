@@ -21,7 +21,11 @@ class YandexDiskService {
     required Student student,
   }) async {
     final token = await TokenStorage.getToken();
-    if (token == null || token.isEmpty) return;
+    // БЫЛО: if (token == null || token.isEmpty) return;
+    // СТАЛО:
+    if (token == null || token.isEmpty) {
+      throw Exception('Требуется авторизация в Яндексе для отправки пересдачи');
+    }
 
     await _ensureFolderExists(token, retakesFolder);
 

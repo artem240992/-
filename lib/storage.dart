@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 import 'services/json_validator.dart';
+import 'services/notification_service.dart';
 
 class PasswordHasher {
   static const _iterations = 10000;
@@ -151,7 +152,116 @@ class AppStorage extends ChangeNotifier {
   final List<TeacherCode> _teacherCodes = [];
   List<String> lastImportSkipped = [];
 
+  // ==================== КЭШИ ДЛЯ ОПТИМИЗАЦИИ ====================
+  Map<String, Student>? _studentMapCache;
+  Map<String, List<ExamResult>>? _resultsByStudentCache;
+  Map<String, Map<String, ExamResult>>? _bestResultsCache;
+  List<ExamResult>? _sortedResultsCache;
+
+  void _invalidateStudentCache() => _studentMapCache = null;
+
+  void _invalidateResultCaches() {
+    _resultsByStudentCache = null;
+    _bestResultsCache = null;
+    _sortedResultsCache = null;
+  }
+
+  // Быстрый поиск студента (O(1))
+  Student? studentById(String id) {
+    _studentMapCache ??= {for (final s in db.students) s.id: s};
+    return _studentMapCache![id];
+  }
+
+  // Отсортированные по дате результаты (кэшированные)
+  List<ExamResult> get sortedResults {
+    _sortedResultsCache ??= List<ExamResult>.from(db.results)
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return _sortedResultsCache!;
+  }
+
+  // Результаты по студенту (кэш)
+  List<ExamResult> resultsFor(String studentId) {
+    _resultsByStudentCache ??= () {
+      final map = <String, List<ExamResult>>{};
+      for (final r in db.results) {
+        map.putIfAbsent(r.studentId, () => []).add(r);
+      }
+      return map;
+    }();
+    return _resultsByStudentCache![studentId] ?? const [];
+  }
+
+  // Лучшие результаты по каждому билету для студента (кэш)
+  Map<String, ExamResult> bestResultsFor(String studentId) {
+    _bestResultsCache ??= () {
+      final map = <String, Map<String, ExamResult>>{};
+      for (final r in db.results) {
+        final perStudent = map.putIfAbsent(r.studentId, () => {});
+        final cur = perStudent[r.ticketId];
+        if (cur == null || r.percent > cur.percent) {
+          perStudent[r.ticketId] = r;
+        }
+      }
+      return map;
+    }();
+    return _bestResultsCache![studentId] ?? const {};
+  }
+
+  // Студенты, доступные преподавателю (с учётом групп)
+  List<Student> visibleStudentsForTeacher(Student teacher) {
+    final base = db.students.where((s) => s.role == 'student');
+    if (teacher.allowedGroups.isEmpty) return base.toList();
+    final allowed = teacher.allowedGroups.toSet();
+    return base.where((s) => allowed.contains(s.group)).toList();
+  }
+
+  // Результаты, доступные преподавателю (с учётом групп, отсортированы по дате)
+  List<ExamResult> visibleResultsForTeacher(Student teacher) {
+    if (teacher.allowedGroups.isEmpty) {
+      return List<ExamResult>.from(sortedResults);
+    }
+    final allowed = teacher.allowedGroups.toSet();
+    final visibleIds = <String>{};
+    for (final s in db.students) {
+      if (s.role == 'student' && allowed.contains(s.group)) {
+        visibleIds.add(s.id);
+      }
+    }
+    return sortedResults
+        .where((r) => visibleIds.contains(r.studentId))
+        .toList();
+  }
+  // ============================================================
+
+  Future<void> updateTeacherGroups(List<String> groups) async {
+    final user = currentUser;
+    if (user == null || user.role == 'student') return;
+
+    final idx = db.students.indexWhere((s) => s.id == user.id);
+    if (idx == -1) return;
+
+    db.students[idx] = Student(
+      id: user.id,
+      login: user.login,
+      password: user.password,
+      name: user.name,
+      group: user.group,
+      role: user.role,
+      isPro: user.isPro,
+      allowedGroups: groups,
+    );
+
+    currentUser = db.students[idx];
+    currentUserNotifier.value = currentUser;
+    _invalidateStudentCache();
+    await _persist();
+    notifyListeners();
+  }
+
   Future<void> load() async {
+    _invalidateStudentCache();
+    _invalidateResultCaches();
+
     _prefs = await SharedPreferences.getInstance();
     final raw = _prefs!.getString(_dbKey);
     if (raw != null) {
@@ -188,10 +298,14 @@ class AppStorage extends ChangeNotifier {
         group: s.group,
         role: s.role,
         isPro: s.isPro,
+        allowedGroups: s.allowedGroups,
       );
       migrated = true;
     }
-    if (migrated) await _persist();
+    if (migrated) {
+      _invalidateStudentCache();
+      await _persist();
+    }
   }
 
   Future<void> _persist() async {
@@ -221,7 +335,9 @@ class AppStorage extends ChangeNotifier {
           group: s.group,
           role: s.role,
           isPro: s.isPro,
+          allowedGroups: s.allowedGroups,
         );
+        _invalidateStudentCache();
         _persist();
       }
     }
@@ -367,9 +483,8 @@ class AppStorage extends ChangeNotifier {
       expiresAt: validity == null ? null : DateTime.now().add(validity),
       allowedUrl: (url == null || url.trim().isEmpty) ? null : url.trim(),
     ));
-     // --- ОТЛАДОЧНЫЙ ВЫВОД ---
-      debugPrint('Создан код: $code, expiresAt: ${_accessCodes.last.expiresAt}, isExpired: ${_accessCodes.last.isExpired}');
-      // -----------------------
+    debugPrint(
+        'Создан код: $code, expiresAt: ${_accessCodes.last.expiresAt}, isExpired: ${_accessCodes.last.isExpired}');
     await _persistAccessCodes();
     notifyListeners();
     return code;
@@ -445,11 +560,13 @@ class AppStorage extends ChangeNotifier {
         group: old.group,
         role: old.role,
         isPro: true,
+        allowedGroups: old.allowedGroups,
       );
       if (currentUser?.id == studentId) {
         currentUser = db.students[index];
         currentUserNotifier.value = currentUser;
       }
+      _invalidateStudentCache();
       await _persist();
       notifyListeners();
     }
@@ -491,10 +608,12 @@ class AppStorage extends ChangeNotifier {
       group: user.group,
       role: user.role,
       isPro: user.isPro,
+      allowedGroups: user.allowedGroups,
     );
 
     currentUser = db.students[idx];
     currentUserNotifier.value = currentUser;
+    _invalidateStudentCache();
     await _persist();
     notifyListeners();
     return null;
@@ -523,8 +642,10 @@ class AppStorage extends ChangeNotifier {
           group: s.group.isEmpty ? group : s.group,
           role: 'student',
           isPro: s.isPro,
+          allowedGroups: s.allowedGroups,
         );
         db.students[idx] = claimed;
+        _invalidateStudentCache();
         await _persist();
         currentUser = claimed;
         await _prefs?.setString(_sessionKey, s.id);
@@ -552,6 +673,7 @@ class AppStorage extends ChangeNotifier {
       role: 'student',
     );
     db.students.add(s);
+    _invalidateStudentCache();
     await _persist();
     currentUser = s;
     await _prefs?.setString(_sessionKey, s.id);
@@ -577,6 +699,7 @@ class AppStorage extends ChangeNotifier {
       password: PasswordHasher.hash(password),
       role: 'teacher',
     ));
+    _invalidateStudentCache();
     await _persist();
     notifyListeners();
     return true;
@@ -591,30 +714,28 @@ class AppStorage extends ChangeNotifier {
 
   Future<void> addResult(ExamResult r) async {
     db.results.add(r);
+    _invalidateResultCaches();
     await _persist();
     notifyListeners();
   }
 
-  /// Очищает все результаты конкретного студента.
-  /// Вызывается после ввода валидного кода .acod.
   Future<void> clearStudentResults(String studentId) async {
     db.results.removeWhere((r) => r.studentId == studentId);
+    _invalidateResultCaches();
     await _persist();
     notifyListeners();
   }
 
-  /// Разрешает студенту пересдать билет.
   Future<void> allowRetake(String resultId) async {
     final idx = db.results.indexWhere((r) => r.id == resultId);
     if (idx != -1) {
       db.results[idx] = db.results[idx].copyWith(isRetakeAllowed: true);
+      _invalidateResultCaches();
       await _persist();
       notifyListeners();
     }
   }
 
-  /// Сбрасывает флаг пересдачи после того, как студент начал экзамен.
-  /// Это гарантирует, что разрешение дается только на ОДНУ попытку.
   Future<void> consumeRetake(String studentId, String ticketId) async {
     var changed = false;
     for (var i = 0; i < db.results.length; i++) {
@@ -626,21 +747,10 @@ class AppStorage extends ChangeNotifier {
       }
     }
     if (changed) {
+      _invalidateResultCaches();
       await _persist();
       notifyListeners();
     }
-  }
-
-  List<ExamResult> resultsFor(String studentId) =>
-      db.results.where((r) => r.studentId == studentId).toList();
-
-  Map<String, ExamResult> bestResultsFor(String studentId) {
-    final best = <String, ExamResult>{};
-    for (final r in resultsFor(studentId)) {
-      final cur = best[r.ticketId];
-      if (cur == null || r.percent > cur.percent) best[r.ticketId] = r;
-    }
-    return best;
   }
 
   Ticket? ticketById(String id) {
@@ -668,6 +778,7 @@ class AppStorage extends ChangeNotifier {
       group: group,
       role: 'student',
     ));
+    _invalidateStudentCache();
     await _persist();
     notifyListeners();
     return null;
@@ -684,6 +795,7 @@ class AppStorage extends ChangeNotifier {
         group: raw.group,
         role: raw.role,
         isPro: raw.isPro,
+        allowedGroups: raw.allowedGroups,
       );
       final idx = db.students.indexWhere((e) =>
           e.id == s.id ||
@@ -707,11 +819,15 @@ class AppStorage extends ChangeNotifier {
               : s.group,
           role: s.role,
           isPro: keepLocalPassword ? local.isPro : s.isPro,
+          allowedGroups: s.allowedGroups.isNotEmpty
+              ? s.allowedGroups
+              : local.allowedGroups,
         );
         changed = true;
       }
     }
     if (changed) {
+      _invalidateStudentCache();
       await _persist();
       notifyListeners();
     }
@@ -735,12 +851,8 @@ class AppStorage extends ChangeNotifier {
     }
   }
 
-  /// Применяет результаты из синхронизации.
-  /// Оставляет только самые новые попытки и корректно применяет флаг пересдачи.
   Future<void> applySyncResults(List<ExamResult> incoming) async {
     var changed = false;
-
-    // 1. Объединяем локальные и входящие результаты
     final allResults = <ExamResult>[...db.results];
     for (final r in incoming) {
       final idx = allResults.indexWhere((e) => e.id == r.id);
@@ -751,22 +863,29 @@ class AppStorage extends ChangeNotifier {
       }
     }
 
-    // 2. Группируем по студенту и билету, оставляя только самую новую попытку
     final latestResults = <String, ExamResult>{};
+    final retakesAllowed = <String>{}; // Ключи studentId_ticketId
+
     for (final r in allResults) {
       final key = '${r.studentId}_${r.ticketId}';
+      if (r.isRetakeAllowed) {
+        retakesAllowed.add(key);
+      }
       final existing = latestResults[key];
       if (existing == null || r.date.isAfter(existing.date)) {
-        latestResults[key] = r;
-      } else if (r.date.isAtSameMomentAs(existing.date) && r.isRetakeAllowed) {
-        // Если даты совпадают, приоритет у той, где разрешена пересдача
         latestResults[key] = r;
       }
     }
 
-    final newDbResults = latestResults.values.toList();
+    // Применяем разрешение пересдачи к самой новой попытке
+    final newDbResults = latestResults.entries.map((entry) {
+      final r = entry.value;
+      if (retakesAllowed.contains(entry.key) && !r.isRetakeAllowed) {
+        return r.copyWith(isRetakeAllowed: true);
+      }
+      return r;
+    }).toList();
 
-    // 3. Проверяем, изменилось ли что-то
     if (newDbResults.length != db.results.length) {
       changed = true;
     } else {
@@ -775,25 +894,41 @@ class AppStorage extends ChangeNotifier {
             orElse: () => newDbResults[i]);
         if (old.isRetakeAllowed != newDbResults[i].isRetakeAllowed) {
           changed = true;
-          if (newDbResults[i].isRetakeAllowed) {
-            debugPrint(
-                'SYNC CHECK: Флаг пересдачи обновлен для ${newDbResults[i].ticketId}');
-          }
           break;
         }
       }
     }
 
     if (changed) {
+      final newlyAllowed = <ExamResult>[];
+      for (final newR in newDbResults) {
+        final oldR = db.results.where((e) => e.id == newR.id).firstOrNull;
+        if (newR.isRetakeAllowed && (oldR == null || !oldR.isRetakeAllowed)) {
+          newlyAllowed.add(newR);
+        }
+      }
+
       db.results = newDbResults;
+      _invalidateResultCaches();
       await _persist();
       notifyListeners();
+
+      for (final r in newlyAllowed) {
+        final student = studentById(r.studentId);
+        final ticket = ticketById(r.ticketId);
+        if (student != null && ticket != null) {
+          await NotificationService.showRetakeNotification(
+              student.name, ticket.title);
+        }
+      }
     }
   }
 
   Future<void> deleteStudent(String id) async {
     db.students.removeWhere((s) => s.id == id);
     db.results.removeWhere((r) => r.studentId == id);
+    _invalidateStudentCache();
+    _invalidateResultCaches();
     await _persist();
     notifyListeners();
   }
@@ -824,6 +959,7 @@ class AppStorage extends ChangeNotifier {
   Future<void> deleteTicket(String id) async {
     db.tickets.removeWhere((t) => t.id == id);
     db.results.removeWhere((r) => r.ticketId == id);
+    _invalidateResultCaches();
     await _persist();
     notifyListeners();
   }
@@ -919,6 +1055,7 @@ class AppStorage extends ChangeNotifier {
         return 'Не удалось импортировать студентов:\n${lastImportSkipped.join('\n')}';
       }
       if (importedCount == 0) return 'В файле не найдено студентов';
+      _invalidateStudentCache();
       await _persist();
       notifyListeners();
       return null;

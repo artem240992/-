@@ -18,17 +18,33 @@ class TicketGroupsScreen extends StatefulWidget {
 }
 
 class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
-  List<Ticket> get _tickets =>
-      List<Ticket>.from(AppStorage.instance.db.tickets);
+  /// Билеты, доступные текущему преподавателю.
+  /// Если у преподавателя не заданы группы — видит все билеты.
+  /// Иначе — только те, что ещё не привязаны ни к одной группе,
+  /// либо привязаны хотя бы к одной из его групп.
+  List<Ticket> get _tickets {
+    final teacher = AppStorage.instance.currentUser!;
+    final all = AppStorage.instance.db.tickets;
+    if (teacher.allowedGroups.isEmpty) return List<Ticket>.from(all);
 
-  /// Все группы, встречающиеся у студентов.
+    return all.where((t) {
+      if (t.allowedGroups.isEmpty) return true; // ещё не настроен
+      return t.allowedGroups.any((g) => teacher.allowedGroups.contains(g));
+    }).toList();
+  }
+
+  /// Группы, доступные текущему преподавателю для привязки.
+  /// Если у преподавателя нет ограничений — все группы из базы.
   List<String> _allGroups() {
+    final teacher = AppStorage.instance.currentUser!;
     final set = <String>{};
     for (final s in AppStorage.instance.db.students) {
       final g = s.group.trim();
       if (g.isNotEmpty) set.add(g);
     }
-    return set.toList()..sort();
+    final all = set.toList()..sort();
+    if (teacher.allowedGroups.isEmpty) return all;
+    return all.where((g) => teacher.allowedGroups.contains(g)).toList();
   }
 
   Future<void> _editGroups(Ticket ticket) async {
@@ -37,8 +53,8 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
     if (groups.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Нет ни одной группы у студентов — сначала заведите '
-              'студентов с группами во вкладке «Студенты»'),
+          content: Text('Нет доступных групп для привязки. '
+              'Обратитесь к администратору, чтобы он выдал вам группы.'),
         ),
       );
       return;
@@ -57,12 +73,12 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
               children: [
                 Text(
                   'Отметьте группы, которым открыт билет. '
-                  'Если не отметить ни одной — билет будет '
-                  'недоступен всем.',
+                      'Если не отметить ни одной — билет будет '
+                      'недоступен всем.',
                   style: TextStyle(
                       fontSize: 13,
                       height: 1.4,
-                      color: AppColors.of(ctx).textSecondary), // Исправлено
+                      color: AppColors.of(ctx).textSecondary),
                 ),
                 const SizedBox(height: 8),
                 Flexible(
@@ -99,25 +115,20 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
 
     if (saved != true) return;
     final updated = ticket.copyWith(allowedGroups: selected.toList()..sort());
+
+    // Сохраняем в SQLite
     await DatabaseService.instance.saveTicket(updated);
 
-    // Обновляем in-memory базу: TeacherHome и этот экран читают билеты
-    // именно из AppStorage, а не из SQLite. Без этого карточка билета
-    // показывает старое состояние («Недоступен ни одной группе»),
-    // хотя фильтр у студентов уже работает.
-    final tickets = AppStorage.instance.db.tickets;
-    final idx = tickets.indexWhere((t) => t.id == updated.id);
-    if (idx >= 0) {
-      tickets[idx] = updated;
-    } else {
-      tickets.add(updated);
-    }
+    // Сохраняем в SharedPreferences + уведомляем UI
+    await AppStorage.instance.updateTicket(updated);
+
+    debugPrint('SAVED GROUPS for ${updated.id}: ${updated.allowedGroups}');
 
     if (!mounted) return;
     setState(() {});
 
     // Публикуем билет с новым списком групп, чтобы настройка
-    // разошлась на все устройства. Без токена — только локально.
+    // разошлась на все устройства.
     try {
       await YandexDiskService().uploadTicket(updated);
       if (!mounted) return;
@@ -147,31 +158,31 @@ class _TicketGroupsScreenState extends State<TicketGroupsScreen> {
       body: tickets.isEmpty
           ? const Center(child: Text('Билетов пока нет'))
           : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: tickets.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, i) {
-                final t = tickets[i];
-                final groups = t.allowedGroups;
-                return Card(
-                  child: ListTile(
-                    title: Text(t.title,
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(
-                      groups.isEmpty
-                          ? 'Недоступен ни одной группе'
-                          : 'Доступен: ${groups.join(", ")}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: groups.isEmpty ? c.danger : c.textSecondary,
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _editGroups(t),
-                  ),
-                );
-              },
+        padding: const EdgeInsets.all(16),
+        itemCount: tickets.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (context, i) {
+          final t = tickets[i];
+          final groups = t.allowedGroups;
+          return Card(
+            child: ListTile(
+              title: Text(t.title,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                groups.isEmpty
+                    ? 'Недоступен ни одной группе'
+                    : 'Доступен: ${groups.join(", ")}',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: groups.isEmpty ? c.danger : c.textSecondary,
+                ),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _editGroups(t),
             ),
+          );
+        },
+      ),
     );
   }
 }
