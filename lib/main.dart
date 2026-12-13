@@ -5,19 +5,31 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'models.dart';
 import 'screens/auth_screen.dart';
+import 'screens/enroll_screen.dart';
 import 'screens/lessons_list_screen.dart';
-import 'screens/splash_screen.dart'; // Импорт заставки
+import 'screens/splash_screen.dart';
 import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
+import 'services/database_service.dart';
+import 'services/enrollment_service.dart';
+import 'services/notification_service.dart';
+import 'services/yandex_disk_api.dart';
+import 'data/repositories/student_repository.dart';
 import 'storage.dart';
 import 'theme.dart';
-import 'services/notification_service.dart';
+
+/// Глобальные сервисы, доступные из любого экрана.
+/// Для простоты — без DI-контейнера; при желании можно завернуть
+/// в `ServiceLocator` или `Provider`.
+late final DatabaseService db;
+late final StudentRepository studentRepository;
+late final EnrollmentService enrollmentService;
+late final YandexDiskApi yandexDiskApi;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Инициализация уведомлений
-  await NotificationService.init(); // <--- Добавьте эту строку
+  await NotificationService.init();
 
   // Настольные платформы: sqflite работает только через FFI-бэкенд.
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -25,13 +37,30 @@ Future<void> main() async {
     databaseFactory = databaseFactoryFfi;
   }
 
+  // Инициализация БД (миграция паролей → хеши выполнится автоматически
+  // при открытии БД, т.к. версия поднята до 6).
+  db = DatabaseService.instance;
+  await db.database; // прогрев + миграция
+  studentRepository = StudentRepository(db);
+
+  // Yandex Disk API. Токен берём из --dart-define=YANDEX_OAUTH=...
+  // (или из TokenStorage, если он сохранён после AccessCodeGate).
+  yandexDiskApi = YandexDiskApi(
+    accessToken: const String.fromEnvironment('YANDEX_OAUTH'),
+  );
+
+  enrollmentService = EnrollmentService(
+    api: yandexDiskApi,
+    repo: studentRepository,
+    clock: DateTime.now,
+  );
+
   // Тему грузим до runApp, чтобы заставка сразу была в правильных цветах
   await ThemeController.load();
 
   runApp(const ExamApp());
 }
 
-// Делаем ExamApp стейтфулом, чтобы управлять состоянием загрузки
 class ExamApp extends StatefulWidget {
   const ExamApp({super.key});
 
@@ -49,12 +78,9 @@ class _ExamAppState extends State<ExamApp> {
   }
 
   Future<void> _init() async {
-    // Загружаем базу данных и настройки пользователя
+    // Загружаем настройки пользователя и локальные данные.
+    // Искусственная 10-секундная задержка удалена.
     await AppStorage.instance.load();
-
-    // Небольшая искусственная задержка, чтобы пользователь успел
-    // насладиться красивой анимацией (можно убрать, если не нужно)
-    await Future.delayed(const Duration(seconds: 10));
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -73,10 +99,12 @@ class _ExamAppState extends State<ExamApp> {
         themeMode: ThemeController.mode.value,
         routes: {
           LessonsListScreen.routeName: (_) => const LessonsListScreen(),
+          EnrollScreen.routeName: (_) => EnrollScreen(
+                enrollment: enrollmentService,
+              ),
         },
         home: AnimatedSwitcher(
           duration: const Duration(milliseconds: 600),
-          // Плавный переход от заставки к контенту
           child: _isLoading
               ? const SplashScreen()
               : ValueListenableBuilder<Student?>(

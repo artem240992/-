@@ -1,7 +1,7 @@
 name: exam_app
 description: Тестирование по экзаменационным билетам
 publish_to: 'none'
-version: 1.2.12+6
+version: 1.2.15+7
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # для PBKDF2 и SHA-256
+  pointycastle: ^3.9.1
   shared_preferences: ^2.2.2
   file_picker: ^10.3.8
   cupertino_icons: ^1.0.6

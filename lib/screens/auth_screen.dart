@@ -5,6 +5,7 @@ import '../theme.dart';
 import '../utils.dart';
 import '../services/sync_settings.dart';
 import '../services/public_sync_service.dart';
+import 'enroll_screen.dart';
 import 'register_teacher_screen.dart';
 import 'whats_new_dialog.dart';
 
@@ -23,7 +24,6 @@ class _AuthScreenState extends State<AuthScreen> {
   final _groupCtrl = TextEditingController();
 
   bool _isLogin = true;
-  // Подрежим вкладки «Регистрация»: студент или преподаватель.
   String _regTab = 'student';
   bool _busy = false;
   bool _syncing = false;
@@ -32,8 +32,6 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void initState() {
     super.initState();
-    // «Что нового» — при первом запуске новой версии. Диалог требует
-    // готового контекста, поэтому показ откладывается до первого кадра.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) WhatsNewDialog.showIfNeeded(context);
     });
@@ -48,11 +46,12 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
+  // ---------- Синхронизация с публичной папкой ----------
+
   Future<void> _syncFromDisk() async {
     final saved = await SyncSettings.getUrl();
     final initial = saved ?? PublicSyncService.encodedDefault;
 
-    // Контекст используется после await — проверяем mounted заранее.
     if (!mounted) return;
 
     final url = await showDialog<String>(
@@ -67,7 +66,7 @@ class _AuthScreenState extends State<AuthScreen> {
             children: [
               const Text(
                 'Вставьте ссылку на публичную папку Яндекс Диска '
-                    '(или код доступа):',
+                '(или код доступа):',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -114,7 +113,7 @@ class _AuthScreenState extends State<AuthScreen> {
             'Обновлено: билетов — ${stats.tickets}, студентов — ${stats.students}',
           ),
           backgroundColor:
-          (stats.tickets + stats.students) > 0 ? c.success : null,
+              (stats.tickets + stats.students) > 0 ? c.success : null,
         ),
       );
     } catch (e) {
@@ -130,6 +129,8 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  // ---------- Вход / Регистрация ----------
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
@@ -141,15 +142,12 @@ class _AuthScreenState extends State<AuthScreen> {
     final storage = AppStorage.instance;
     String? err;
 
-    // ГЛАВНОЕ ИСПРАВЛЕНИЕ: Разделяем вход и регистрацию
     if (_isLogin) {
-      // Если открыта вкладка «Вход» — проверяем логин и пароль
       err = await storage.login(
         _loginCtrl.text.trim(),
         _passCtrl.text,
       );
     } else {
-      // Если открыта вкладка «Регистрация» — создаем нового пользователя
       err = await storage.register(
         name: _nameCtrl.text.trim(),
         group: _groupCtrl.text.trim(),
@@ -186,19 +184,30 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  // --- Диалог с демо-доступом ---
+  // ---------- Зачисление по токену из 1С ----------
+
+  void _openEnrollment() {
+    Navigator.pushNamed(context, EnrollScreen.routeName);
+  }
+
+  // ---------- Инструкция вместо «демо-доступа» ----------
+
   void _showDemoAccessDialog(BuildContext context) {
     final c = AppColors.of(context);
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Демо доступ'),
+        title: const Text('Как получить доступ'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Для тестирования используйте:',
-                style: TextStyle(color: c.textSecondary)),
+            Text(
+              'Логин и пароль выдаёт преподаватель или администратор. '
+              'Если у вас есть одноразовый токен из 1С — используйте '
+              'кнопку «Зачислиться по токену».',
+              style: TextStyle(color: c.textSecondary, height: 1.4),
+            ),
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(12),
@@ -212,13 +221,12 @@ class _AuthScreenState extends State<AuthScreen> {
                 children: [
                   Text('👨‍🎓 Студент:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
-                  Text('Логин: student'),
-                  Text('Пароль: 1234'),
+                  Text('1. Получите токен у преподавателя'),
+                  Text('2. Нажмите «Зачислиться по токену»'),
                   SizedBox(height: 12),
                   Text('👨‍🏫 Преподаватель:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
-                  Text('Логин: admin'),
-                  Text('Пароль: admin'),
+                  Text('Зарегистрируйтесь по коду администратора'),
                 ],
               ),
             ),
@@ -301,7 +309,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 12),
 
-                    // Вкладки внутри «Регистрации»: студент / преподаватель.
                     if (!_isLogin) ...[
                       Container(
                         padding: const EdgeInsets.all(4),
@@ -328,7 +335,6 @@ class _AuthScreenState extends State<AuthScreen> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Содержимое вкладок.
                     if (isTeacherTab) ...[
                       Container(
                         padding: const EdgeInsets.all(18),
@@ -349,9 +355,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 8),
                             Text(
                               'Введите код, выданный администратором. '
-                                  'Код одноразовый: после успешной регистрации '
-                                  'он помечается использованным и удаляется '
-                                  'из публичной папки.',
+                              'Код одноразовый: после успешной регистрации '
+                              'он помечается использованным и удаляется '
+                              'из публичной папки.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
@@ -413,13 +419,28 @@ class _AuthScreenState extends State<AuthScreen> {
                         onPressed: _busy ? null : _submit,
                         child: _busy
                             ? SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: theme.colorScheme.onPrimary),
-                        )
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                    color: theme.colorScheme.onPrimary),
+                              )
                             : Text(_isLogin ? 'Войти' : 'Зарегистрироваться'),
+                      ),
+                      const SizedBox(height: 10),
+                      // --- Новая кнопка: зачисление по токену из 1С ---
+                      OutlinedButton.icon(
+                        onPressed: _openEnrollment,
+                        icon: const Icon(Icons.vpn_key_outlined),
+                        label: const Text('Зачислиться по токену'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                          foregroundColor: c.primary,
+                          side: BorderSide(color: c.primary),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
                       ),
                     ],
 
@@ -428,13 +449,13 @@ class _AuthScreenState extends State<AuthScreen> {
                       onPressed: _syncing ? null : _syncFromDisk,
                       icon: _syncing
                           ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : const Icon(Icons.cloud_download_outlined),
                       label:
-                      Text(_syncing ? 'Обновление...' : 'Обновить данные'),
+                          Text(_syncing ? 'Обновление...' : 'Обновить данные'),
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
                         foregroundColor: c.primary,
@@ -445,12 +466,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ),
 
-                    // --- Иконка вопроса вместо текста ---
                     const SizedBox(height: 16),
                     Center(
                       child: IconButton(
                         icon: Icon(Icons.help_outline, color: c.textSecondary),
-                        tooltip: 'Демо доступ',
+                        tooltip: 'Как получить доступ',
                         onPressed: () => _showDemoAccessDialog(context),
                       ),
                     ),
@@ -460,7 +480,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 10),
                     Text(
                       'Версия: $kAppVersion\n'
-                          'Дата релиза: $kReleaseDate\n',
+                      'Дата релиза: $kReleaseDate\n',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 11,
@@ -479,13 +499,13 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   Widget _field(
-      TextEditingController ctrl,
-      String label,
-      String hint, {
-        bool obscure = false,
-        TextInputAction textInputAction = TextInputAction.next,
-        ValueChanged<String>? onSubmitted,
-      }) {
+    TextEditingController ctrl,
+    String label,
+    String hint, {
+    bool obscure = false,
+    TextInputAction textInputAction = TextInputAction.next,
+    ValueChanged<String>? onSubmitted,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -507,7 +527,7 @@ class _AuthScreenState extends State<AuthScreen> {
           autocorrect: false,
           decoration: InputDecoration(hintText: hint),
           validator: (v) =>
-          (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
+              (v == null || v.trim().isEmpty) ? 'Заполните поле' : null,
         ),
       ],
     );
@@ -536,11 +556,11 @@ class _SegButton extends StatelessWidget {
             borderRadius: BorderRadius.circular(10),
             boxShadow: active
                 ? [
-              const BoxShadow(
-                  color: Color(0x1F0F172A),
-                  blurRadius: 4,
-                  offset: Offset(0, 1))
-            ]
+                    const BoxShadow(
+                        color: Color(0x1F0F172A),
+                        blurRadius: 4,
+                        offset: Offset(0, 1))
+                  ]
                 : null,
           ),
           alignment: Alignment.center,

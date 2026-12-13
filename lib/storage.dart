@@ -1,66 +1,18 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/security/password_hasher.dart';
 import 'models.dart';
+import 'services/database_service.dart';
 import 'services/json_validator.dart';
 import 'services/notification_service.dart';
 
-class PasswordHasher {
-  static const _iterations = 10000;
-
-  static bool isHashed(String stored) {
-    final parts = stored.split(':');
-    if (parts.length != 2) return false;
-    return parts[0].length == 64 &&
-        parts[1].length == 64 &&
-        _isHex(parts[0]) &&
-        _isHex(parts[1]);
-  }
-
-  static String hash(String password) {
-    final salt = _randomSalt();
-    return '$salt:${_derive(password, salt)}';
-  }
-
-  static bool verify(String password, String stored) {
-    final parts = stored.split(':');
-    if (parts.length != 2) return false;
-    return _constantTimeEquals(_derive(password, parts[0]), parts[1]);
-  }
-
-  static String _derive(String password, String saltHex) {
-    var bytes = Uint8List.fromList(utf8.encode('$saltHex:$password'));
-    for (var i = 0; i < _iterations; i++) {
-      bytes = Uint8List.fromList(sha256.convert(bytes).bytes);
-    }
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  }
-
-  static String _randomSalt() {
-    final rnd = Random.secure();
-    return List.generate(32, (_) => rnd.nextInt(256))
-        .map((b) => b.toRadixString(16).padLeft(2, '0'))
-        .join();
-  }
-
-  static bool _isHex(String s) => s.codeUnits.every((c) =>
-      (c >= 0x30 && c <= 0x39) ||
-      (c >= 0x41 && c <= 0x46) ||
-      (c >= 0x61 && c <= 0x66));
-
-  static bool _constantTimeEquals(String a, String b) {
-    if (a.length != b.length) return false;
-    var diff = 0;
-    for (var i = 0; i < a.length; i++) {
-      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
-    }
-    return diff == 0;
-  }
-}
+// ============================================================================
+// КОДЫ ДОСТУПА / ПРЕПОДАВАТЕЛЕЙ (без изменений)
+// ============================================================================
 
 class AccessCode {
   final String code;
@@ -134,18 +86,25 @@ class TeacherCode {
       );
 }
 
+// ============================================================================
+// ХРАНИЛИЩЕ
+// ============================================================================
+
 class AppStorage extends ChangeNotifier {
   AppStorage._();
   static final AppStorage instance = AppStorage._();
 
-  static const _dbKey = 'exam_app_db_v1';
   static const _sessionKey = 'exam_app_session_v1';
   static const _codesKey = 'exam_app_teacher_codes_v1';
   static const _codeXorKey = 'exam2026';
   static const _accessKey = 'exam_app_access_codes_v1';
 
   final List<AccessCode> _accessCodes = [];
+
+  /// Локальный кэш для быстрого доступа к данным.
+  /// Источник правды — `DatabaseService` (SQLite).
   late AppDatabase db;
+
   Student? currentUser;
   final ValueNotifier<Student?> currentUserNotifier = ValueNotifier(null);
   SharedPreferences? _prefs;
@@ -153,6 +112,7 @@ class AppStorage extends ChangeNotifier {
   List<String> lastImportSkipped = [];
 
   // ==================== КЭШИ ДЛЯ ОПТИМИЗАЦИИ ====================
+
   Map<String, Student>? _studentMapCache;
   Map<String, List<ExamResult>>? _resultsByStudentCache;
   Map<String, Map<String, ExamResult>>? _bestResultsCache;
@@ -166,20 +126,17 @@ class AppStorage extends ChangeNotifier {
     _sortedResultsCache = null;
   }
 
-  // Быстрый поиск студента (O(1))
   Student? studentById(String id) {
     _studentMapCache ??= {for (final s in db.students) s.id: s};
     return _studentMapCache![id];
   }
 
-  // Отсортированные по дате результаты (кэшированные)
   List<ExamResult> get sortedResults {
     _sortedResultsCache ??= List<ExamResult>.from(db.results)
       ..sort((a, b) => b.date.compareTo(a.date));
     return _sortedResultsCache!;
   }
 
-  // Результаты по студенту (кэш)
   List<ExamResult> resultsFor(String studentId) {
     _resultsByStudentCache ??= () {
       final map = <String, List<ExamResult>>{};
@@ -191,7 +148,6 @@ class AppStorage extends ChangeNotifier {
     return _resultsByStudentCache![studentId] ?? const [];
   }
 
-  // Лучшие результаты по каждому билету для студента (кэш)
   Map<String, ExamResult> bestResultsFor(String studentId) {
     _bestResultsCache ??= () {
       final map = <String, Map<String, ExamResult>>{};
@@ -207,15 +163,15 @@ class AppStorage extends ChangeNotifier {
     return _bestResultsCache![studentId] ?? const {};
   }
 
-  // Студенты, доступные преподавателю (с учётом групп)
+  // -------- Студенты, видимые преподавателю --------
+
   List<Student> visibleStudentsForTeacher(Student teacher) {
-    final base = db.students.where((s) => s.role == 'student');
+    final base = db.students.where((s) => s.isStudent);
     if (teacher.allowedGroups.isEmpty) return base.toList();
     final allowed = teacher.allowedGroups.toSet();
     return base.where((s) => allowed.contains(s.group)).toList();
   }
 
-  // Результаты, доступные преподавателю (с учётом групп, отсортированы по дате)
   List<ExamResult> visibleResultsForTeacher(Student teacher) {
     if (teacher.allowedGroups.isEmpty) {
       return List<ExamResult>.from(sortedResults);
@@ -223,7 +179,7 @@ class AppStorage extends ChangeNotifier {
     final allowed = teacher.allowedGroups.toSet();
     final visibleIds = <String>{};
     for (final s in db.students) {
-      if (s.role == 'student' && allowed.contains(s.group)) {
+      if (s.isStudent && allowed.contains(s.group)) {
         visibleIds.add(s.id);
       }
     }
@@ -231,51 +187,47 @@ class AppStorage extends ChangeNotifier {
         .where((r) => visibleIds.contains(r.studentId))
         .toList();
   }
-  // ============================================================
 
   Future<void> updateTeacherGroups(List<String> groups) async {
     final user = currentUser;
-    if (user == null || user.role == 'student') return;
+    if (user == null || user.isStudent) return;
 
     final idx = db.students.indexWhere((s) => s.id == user.id);
     if (idx == -1) return;
 
-    db.students[idx] = Student(
-      id: user.id,
-      login: user.login,
-      password: user.password,
-      name: user.name,
-      group: user.group,
-      role: user.role,
-      isPro: user.isPro,
-      allowedGroups: groups,
-    );
-
+    db.students[idx] = user.copyWith(allowedGroups: groups);
     currentUser = db.students[idx];
     currentUserNotifier.value = currentUser;
     _invalidateStudentCache();
-    await _persist();
+    await DatabaseService.instance.upsertStudents([db.students[idx]]);
     notifyListeners();
   }
+
+  // ============================================================================
+  // ЗАГРУЗКА
+  // ============================================================================
 
   Future<void> load() async {
     _invalidateStudentCache();
     _invalidateResultCaches();
 
     _prefs = await SharedPreferences.getInstance();
-    final raw = _prefs!.getString(_dbKey);
-    if (raw != null) {
-      try {
-        db = AppDatabase.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-      } catch (_) {
-        db = AppDatabase.seed();
-        await _persist();
-      }
-    } else {
-      db = AppDatabase.seed();
-      await _persist();
-    }
-    await _migratePasswords();
+
+    // Источник правды — SQLite. Подтягиваем всё, что нужно для UI.
+    final dbService = DatabaseService.instance;
+    final students = await dbService.loadStudents();
+    final tickets = await dbService.loadTickets();
+    final results = await dbService.loadResults();
+
+    db = AppDatabase(
+      students: students.isEmpty ? const [] : students,
+      tickets: tickets.isEmpty ? const [] : tickets,
+      results: results.isEmpty ? const [] : results,
+    );
+
+    // Миграция со старой SharedPreferences-схемы, если она была.
+    await _migrateFromPrefsIfNeeded();
+
     final sessionId = _prefs!.getString(_sessionKey);
     if (sessionId != null) {
       currentUser = _findStudent(sessionId);
@@ -285,31 +237,36 @@ class AppStorage extends ChangeNotifier {
     await _loadAccessCodes();
   }
 
-  Future<void> _migratePasswords() async {
-    var migrated = false;
-    for (var i = 0; i < db.students.length; i++) {
-      final s = db.students[i];
-      if (s.password.isEmpty || PasswordHasher.isHashed(s.password)) continue;
-      db.students[i] = Student(
-        id: s.id,
-        login: s.login,
-        password: PasswordHasher.hash(s.password),
-        name: s.name,
-        group: s.group,
-        role: s.role,
-        isPro: s.isPro,
-        allowedGroups: s.allowedGroups,
-      );
-      migrated = true;
+  /// Если в SharedPreferences остался старый JSON `exam_app_db_v1`,
+  /// переносим оттуда данные в SQLite. Если его нет — ничего не делаем.
+  Future<void> _migrateFromPrefsIfNeeded() async {
+    const legacyKey = 'exam_app_db_v1';
+    final raw = _prefs?.getString(legacyKey);
+    if (raw == null) return;
+    try {
+      final parsed = jsonDecode(raw) as Map<String, dynamic>;
+      final legacyDb = AppDatabase.fromJson(parsed);
+      // Перекладываем студентов и билеты в SQLite (если их там ещё нет).
+      if (db.students.isEmpty && legacyDb.students.isNotEmpty) {
+        await DatabaseService.instance.upsertStudents(legacyDb.students);
+        db.students = legacyDb.students;
+      }
+      for (final t in legacyDb.tickets) {
+        await DatabaseService.instance.saveTicket(t);
+      }
+      if (db.tickets.isEmpty && legacyDb.tickets.isNotEmpty) {
+        db.tickets = legacyDb.tickets;
+      }
+      for (final r in legacyDb.results) {
+        await DatabaseService.instance.saveResult(r);
+      }
+      if (db.results.isEmpty && legacyDb.results.isNotEmpty) {
+        db.results = legacyDb.results;
+      }
+      await _prefs?.remove(legacyKey);
+    } catch (_) {
+      // Битый старый JSON — игнорируем, живём на пустой БД.
     }
-    if (migrated) {
-      _invalidateStudentCache();
-      await _persist();
-    }
-  }
-
-  Future<void> _persist() async {
-    await _prefs?.setString(_dbKey, jsonEncode(db.toJson()));
   }
 
   Student? _findStudent(String id) {
@@ -319,35 +276,227 @@ class AppStorage extends ChangeNotifier {
     return null;
   }
 
-  bool _passwordMatches(Student s, String input) {
-    if (PasswordHasher.isHashed(s.password)) {
-      return PasswordHasher.verify(input, s.password);
+  // ============================================================================
+  // ЛОГИН / РЕГИСТРАЦИЯ / ПАРОЛЬ
+  // ============================================================================
+
+  Future<String?> login(String login, String password) async {
+    final dbService = DatabaseService.instance;
+    final s = await dbService.findByLogin(login.trim());
+    if (s == null) return 'Неверный логин или пароль';
+
+    final hash = await dbService.getPasswordHash(s.id);
+    if (hash == null || hash.isEmpty) {
+      return 'Пользователь ещё не зачислен. '
+          'Используйте «Зачислиться по токену».';
     }
-    final plainOk = s.password == input;
-    if (plainOk) {
-      final idx = db.students.indexWhere((e) => e.id == s.id);
-      if (idx != -1) {
-        db.students[idx] = Student(
-          id: s.id,
-          login: s.login,
-          password: PasswordHasher.hash(input),
-          name: s.name,
-          group: s.group,
-          role: s.role,
-          isPro: s.isPro,
-          allowedGroups: s.allowedGroups,
-        );
-        _invalidateStudentCache();
-        _persist();
-      }
+    if (!PasswordHasher.verify(password, hash)) {
+      return 'Неверный логин или пароль';
     }
-    return plainOk;
+
+    currentUser = s;
+    await _prefs?.setString(_sessionKey, s.id);
+    currentUserNotifier.value = s;
+    notifyListeners();
+    return null;
   }
 
-  String _preparePassword(String password) {
-    if (password.isEmpty || PasswordHasher.isHashed(password)) return password;
-    return PasswordHasher.hash(password);
+  Future<String?> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final user = currentUser;
+    if (user == null) return 'Пользователь не авторизован';
+    if (newPassword.length < 8) {
+      return 'Новый пароль должен быть не короче 8 символов';
+    }
+
+    final dbService = DatabaseService.instance;
+    final hash = await dbService.getPasswordHash(user.id);
+    if (hash == null || !PasswordHasher.verify(currentPassword, hash)) {
+      return 'Текущий пароль неверный';
+    }
+
+    final newHash = PasswordHasher.hash(newPassword);
+    await dbService.updatePasswordHash(user.id, newHash);
+    notifyListeners();
+    return null;
   }
+
+  /// Регистрация «вручную» — оставлена для обратной совместимости
+  /// (на случай, если 1С ещё не выгрузила токенов).
+  /// В новой схеме предпочтительно зачисление через `EnrollScreen`.
+  Future<String?> register({
+    required String name,
+    required String group,
+    required String login,
+    required String password,
+  }) async {
+    if (password.length < 8) {
+      return 'Пароль должен быть не короче 8 символов';
+    }
+    final dbService = DatabaseService.instance;
+    final existing = await dbService.findByLogin(login.trim());
+    if (existing != null) {
+      return 'Такой логин уже занят. Если это ваш логин — войдите '
+          'на вкладке «Вход» с выданным паролем, либо выберите другой';
+    }
+
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final hash = PasswordHasher.hash(password);
+    await dbService.insertStudentRaw(
+      id: id,
+      fullName: name.trim(),
+      passwordHash: hash,
+      group: group.trim(),
+      login: login.trim(),
+      role: 'student',
+    );
+
+    final s = Student(
+      id: id,
+      login: login.trim(),
+      name: name.trim(),
+      group: group.trim(),
+      role: UserRole.student,
+      enrolled: true,
+    );
+    db.students.add(s);
+    _invalidateStudentCache();
+    currentUser = s;
+    await _prefs?.setString(_sessionKey, id);
+    currentUserNotifier.value = s;
+    notifyListeners();
+    return null;
+  }
+
+  Future<bool> registerTeacher({
+    required String name,
+    required String login,
+    required String password,
+  }) async {
+    final l = login.trim().toLowerCase();
+    if (l.isEmpty || password.length < 8) return false;
+    final dbService = DatabaseService.instance;
+    final existing = await dbService.findByLogin(l);
+    if (existing != null) return false;
+
+    final id = 'teacher_${DateTime.now().microsecondsSinceEpoch}';
+    final hash = PasswordHasher.hash(password);
+    await dbService.insertStudentRaw(
+      id: id,
+      fullName: name.trim(),
+      passwordHash: hash,
+      group: '',
+      login: l,
+      role: 'teacher',
+    );
+
+    final s = Student(
+      id: id,
+      login: l,
+      name: name.trim(),
+      group: '',
+      role: UserRole.teacher,
+      enrolled: true,
+    );
+    db.students.add(s);
+    _invalidateStudentCache();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> logout() async {
+    currentUser = null;
+    currentUserNotifier.value = null;
+    await _prefs?.remove(_sessionKey);
+    notifyListeners();
+  }
+
+  // ============================================================================
+  // РЕЗУЛЬТАТЫ
+  // ============================================================================
+
+  Future<void> addResult(ExamResult r) async {
+    await DatabaseService.instance.saveResult(r);
+    db.results.add(r);
+    _invalidateResultCaches();
+    notifyListeners();
+  }
+
+  Future<void> clearStudentResults(String studentId) async {
+    db.results.removeWhere((r) => r.studentId == studentId);
+    _invalidateResultCaches();
+    notifyListeners();
+  }
+
+  Future<void> allowRetake(String resultId) async {
+    final idx = db.results.indexWhere((r) => r.id == resultId);
+    if (idx != -1) {
+      db.results[idx] = db.results[idx].copyWith(isRetakeAllowed: true);
+      await DatabaseService.instance.saveResult(db.results[idx]);
+      _invalidateResultCaches();
+      notifyListeners();
+    }
+  }
+
+  Future<void> consumeRetake(String studentId, String ticketId) async {
+    for (var i = 0; i < db.results.length; i++) {
+      if (db.results[i].studentId == studentId &&
+          db.results[i].ticketId == ticketId &&
+          db.results[i].isRetakeAllowed) {
+        db.results[i] = db.results[i].copyWith(isRetakeAllowed: false);
+        await DatabaseService.instance.saveResult(db.results[i]);
+      }
+    }
+    _invalidateResultCaches();
+    notifyListeners();
+  }
+
+  // ============================================================================
+  // БИЛЕТЫ
+  // ============================================================================
+
+  Ticket? ticketById(String id) {
+    for (final t in db.tickets) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Future<Ticket> createTicket(String title) async {
+    final t = Ticket(
+      id: 't${DateTime.now().microsecondsSinceEpoch}',
+      title: title,
+      questions: const [],
+    );
+    await DatabaseService.instance.saveTicket(t);
+    db.tickets.add(t);
+    notifyListeners();
+    return t;
+  }
+
+  Future<void> updateTicket(Ticket ticket) async {
+    final idx = db.tickets.indexWhere((t) => t.id == ticket.id);
+    if (idx == -1) {
+      db.tickets.add(ticket);
+    } else {
+      db.tickets[idx] = ticket;
+    }
+    await DatabaseService.instance.saveTicket(ticket);
+    notifyListeners();
+  }
+
+  Future<void> deleteTicket(String id) async {
+    db.tickets.removeWhere((t) => t.id == id);
+    db.results.removeWhere((r) => r.ticketId == id);
+    _invalidateResultCaches();
+    notifyListeners();
+  }
+
+  // ============================================================================
+  // КОДЫ ДОСТУПА (без изменений — они ортогональны зачислению)
+  // ============================================================================
 
   static String encodeCode(String input) {
     final bytes = utf8.encode(input);
@@ -483,8 +632,6 @@ class AppStorage extends ChangeNotifier {
       expiresAt: validity == null ? null : DateTime.now().add(validity),
       allowedUrl: (url == null || url.trim().isEmpty) ? null : url.trim(),
     ));
-    debugPrint(
-        'Создан код: $code, expiresAt: ${_accessCodes.last.expiresAt}, isExpired: ${_accessCodes.last.isExpired}');
     await _persistAccessCodes();
     notifyListeners();
     return code;
@@ -548,421 +695,27 @@ class AppStorage extends ChangeNotifier {
     }
   }
 
+  // ============================================================================
+  // ПРО
+  // ============================================================================
+
   Future<void> activatePro(String studentId) async {
     final index = db.students.indexWhere((s) => s.id == studentId);
     if (index != -1) {
-      final old = db.students[index];
-      db.students[index] = Student(
-        id: old.id,
-        login: old.login,
-        password: old.password,
-        name: old.name,
-        group: old.group,
-        role: old.role,
-        isPro: true,
-        allowedGroups: old.allowedGroups,
-      );
+      db.students[index] = db.students[index].copyWith(isPro: true);
       if (currentUser?.id == studentId) {
         currentUser = db.students[index];
         currentUserNotifier.value = currentUser;
       }
       _invalidateStudentCache();
-      await _persist();
+      await DatabaseService.instance.upsertStudents([db.students[index]]);
       notifyListeners();
     }
   }
 
-  Future<String?> login(String login, String password) async {
-    for (final s in db.students) {
-      if (s.login.toLowerCase() == login.toLowerCase() &&
-          _passwordMatches(s, password)) {
-        currentUser = s;
-        await _prefs?.setString(_sessionKey, s.id);
-        currentUserNotifier.value = s;
-        notifyListeners();
-        return null;
-      }
-    }
-    return 'Неверный логин или пароль';
-  }
-
-  Future<String?> changePassword({
-    required String currentPassword,
-    required String newPassword,
-  }) async {
-    final user = currentUser;
-    if (user == null) return 'Пользователь не авторизован';
-    if (!_passwordMatches(user, currentPassword))
-      return 'Текущий пароль неверный';
-    if (newPassword.length < 8)
-      return 'Новый пароль должен быть не короче 8 символов';
-
-    final idx = db.students.indexWhere((e) => e.id == user.id);
-    if (idx == -1) return 'Пользователь не найден';
-
-    db.students[idx] = Student(
-      id: user.id,
-      login: user.login,
-      password: PasswordHasher.hash(newPassword),
-      name: user.name,
-      group: user.group,
-      role: user.role,
-      isPro: user.isPro,
-      allowedGroups: user.allowedGroups,
-    );
-
-    currentUser = db.students[idx];
-    currentUserNotifier.value = currentUser;
-    _invalidateStudentCache();
-    await _persist();
-    notifyListeners();
-    return null;
-  }
-
-  Future<String?> register({
-    required String name,
-    required String group,
-    required String login,
-    required String password,
-  }) async {
-    if (password.length < 4) return 'Пароль должен быть не короче 4 символов';
-    final l = login.trim().toLowerCase();
-    final existing =
-        db.students.where((s) => s.login.toLowerCase() == l).toList();
-
-    if (existing.isNotEmpty) {
-      final s = existing.first;
-      if (s.password.isEmpty) {
-        final idx = db.students.indexWhere((e) => e.id == s.id);
-        final claimed = Student(
-          id: s.id,
-          login: s.login,
-          password: PasswordHasher.hash(password),
-          name: s.name.isEmpty ? name : s.name,
-          group: s.group.isEmpty ? group : s.group,
-          role: 'student',
-          isPro: s.isPro,
-          allowedGroups: s.allowedGroups,
-        );
-        db.students[idx] = claimed;
-        _invalidateStudentCache();
-        await _persist();
-        currentUser = claimed;
-        await _prefs?.setString(_sessionKey, s.id);
-        currentUserNotifier.value = currentUser;
-        notifyListeners();
-        return null;
-      }
-      if (_passwordMatches(s, password)) {
-        currentUser = s;
-        await _prefs?.setString(_sessionKey, s.id);
-        currentUserNotifier.value = s;
-        notifyListeners();
-        return null;
-      }
-      return 'Такой логин уже занят. Если это ваш логин — войдите '
-          'на вкладке «Вход» с выданным паролем, либо выберите другой';
-    }
-
-    final s = Student(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      login: login,
-      password: PasswordHasher.hash(password),
-      name: name,
-      group: group,
-      role: 'student',
-    );
-    db.students.add(s);
-    _invalidateStudentCache();
-    await _persist();
-    currentUser = s;
-    await _prefs?.setString(_sessionKey, s.id);
-    currentUserNotifier.value = s;
-    notifyListeners();
-    return null;
-  }
-
-  Future<bool> registerTeacher({
-    required String name,
-    required String login,
-    required String password,
-  }) async {
-    final l = login.trim().toLowerCase();
-    if (l.isEmpty || password.length < 4) return false;
-    if (db.students.any((s) => s.login.toLowerCase() == l || s.id == l))
-      return false;
-    db.students.add(Student(
-      id: 'teacher_${DateTime.now().microsecondsSinceEpoch}',
-      name: name.trim(),
-      group: '',
-      login: l,
-      password: PasswordHasher.hash(password),
-      role: 'teacher',
-    ));
-    _invalidateStudentCache();
-    await _persist();
-    notifyListeners();
-    return true;
-  }
-
-  Future<void> logout() async {
-    currentUser = null;
-    currentUserNotifier.value = null;
-    await _prefs?.remove(_sessionKey);
-    notifyListeners();
-  }
-
-  Future<void> addResult(ExamResult r) async {
-    db.results.add(r);
-    _invalidateResultCaches();
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> clearStudentResults(String studentId) async {
-    db.results.removeWhere((r) => r.studentId == studentId);
-    _invalidateResultCaches();
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> allowRetake(String resultId) async {
-    final idx = db.results.indexWhere((r) => r.id == resultId);
-    if (idx != -1) {
-      db.results[idx] = db.results[idx].copyWith(isRetakeAllowed: true);
-      _invalidateResultCaches();
-      await _persist();
-      notifyListeners();
-    }
-  }
-
-  Future<void> consumeRetake(String studentId, String ticketId) async {
-    var changed = false;
-    for (var i = 0; i < db.results.length; i++) {
-      if (db.results[i].studentId == studentId &&
-          db.results[i].ticketId == ticketId &&
-          db.results[i].isRetakeAllowed) {
-        db.results[i] = db.results[i].copyWith(isRetakeAllowed: false);
-        changed = true;
-      }
-    }
-    if (changed) {
-      _invalidateResultCaches();
-      await _persist();
-      notifyListeners();
-    }
-  }
-
-  Ticket? ticketById(String id) {
-    for (final t in db.tickets) {
-      if (t.id == id) return t;
-    }
-    return null;
-  }
-
-  Future<String?> addStudent({
-    required String name,
-    required String group,
-    required String login,
-    required String password,
-  }) async {
-    if (db.students.any((s) => s.login.toLowerCase() == login.toLowerCase())) {
-      return 'Такой логин уже занят';
-    }
-    if (password.length < 4) return 'Пароль должен быть не короче 4 символов';
-    db.students.add(Student(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      login: login,
-      password: PasswordHasher.hash(password),
-      name: name,
-      group: group,
-      role: 'student',
-    ));
-    _invalidateStudentCache();
-    await _persist();
-    notifyListeners();
-    return null;
-  }
-
-  Future<void> applySyncStudents(List<Student> incoming) async {
-    var changed = false;
-    for (final raw in incoming) {
-      final s = Student(
-        id: raw.id,
-        login: raw.login,
-        password: _preparePassword(raw.password),
-        name: raw.name,
-        group: raw.group,
-        role: raw.role,
-        isPro: raw.isPro,
-        allowedGroups: raw.allowedGroups,
-      );
-      final idx = db.students.indexWhere((e) =>
-          e.id == s.id ||
-          (s.login.isNotEmpty &&
-              e.login.toLowerCase() == s.login.toLowerCase()));
-      if (idx == -1) {
-        db.students.add(s);
-        changed = true;
-      } else if (s.login.isNotEmpty) {
-        final local = db.students[idx];
-        final keepLocalPassword =
-            s.password.isEmpty && local.password.isNotEmpty;
-        db.students[idx] = Student(
-          id: local.id,
-          login: local.login,
-          password: keepLocalPassword ? local.password : s.password,
-          name:
-              keepLocalPassword && local.name.isNotEmpty ? local.name : s.name,
-          group: keepLocalPassword && local.group.isNotEmpty
-              ? local.group
-              : s.group,
-          role: s.role,
-          isPro: keepLocalPassword ? local.isPro : s.isPro,
-          allowedGroups: s.allowedGroups.isNotEmpty
-              ? s.allowedGroups
-              : local.allowedGroups,
-        );
-        changed = true;
-      }
-    }
-    if (changed) {
-      _invalidateStudentCache();
-      await _persist();
-      notifyListeners();
-    }
-  }
-
-  Future<void> applySyncTickets(List<Ticket> incoming) async {
-    var changed = false;
-    for (final t in incoming) {
-      final idx = db.tickets.indexWhere((e) => e.id == t.id);
-      if (idx == -1) {
-        db.tickets.add(t);
-        changed = true;
-      } else {
-        db.tickets[idx] = t;
-        changed = true;
-      }
-    }
-    if (changed) {
-      await _persist();
-      notifyListeners();
-    }
-  }
-
-  Future<void> applySyncResults(List<ExamResult> incoming) async {
-    var changed = false;
-    final allResults = <ExamResult>[...db.results];
-    for (final r in incoming) {
-      final idx = allResults.indexWhere((e) => e.id == r.id);
-      if (idx != -1) {
-        allResults[idx] = r;
-      } else {
-        allResults.add(r);
-      }
-    }
-
-    final latestResults = <String, ExamResult>{};
-    final retakesAllowed = <String>{}; // Ключи studentId_ticketId
-
-    for (final r in allResults) {
-      final key = '${r.studentId}_${r.ticketId}';
-      if (r.isRetakeAllowed) {
-        retakesAllowed.add(key);
-      }
-      final existing = latestResults[key];
-      if (existing == null || r.date.isAfter(existing.date)) {
-        latestResults[key] = r;
-      }
-    }
-
-    // Применяем разрешение пересдачи к самой новой попытке
-    final newDbResults = latestResults.entries.map((entry) {
-      final r = entry.value;
-      if (retakesAllowed.contains(entry.key) && !r.isRetakeAllowed) {
-        return r.copyWith(isRetakeAllowed: true);
-      }
-      return r;
-    }).toList();
-
-    if (newDbResults.length != db.results.length) {
-      changed = true;
-    } else {
-      for (var i = 0; i < newDbResults.length; i++) {
-        final old = db.results.firstWhere((e) => e.id == newDbResults[i].id,
-            orElse: () => newDbResults[i]);
-        if (old.isRetakeAllowed != newDbResults[i].isRetakeAllowed) {
-          changed = true;
-          break;
-        }
-      }
-    }
-
-    if (changed) {
-      final newlyAllowed = <ExamResult>[];
-      for (final newR in newDbResults) {
-        final oldR = db.results.where((e) => e.id == newR.id).firstOrNull;
-        if (newR.isRetakeAllowed && (oldR == null || !oldR.isRetakeAllowed)) {
-          newlyAllowed.add(newR);
-        }
-      }
-
-      db.results = newDbResults;
-      _invalidateResultCaches();
-      await _persist();
-      notifyListeners();
-
-      for (final r in newlyAllowed) {
-        final student = studentById(r.studentId);
-        final ticket = ticketById(r.ticketId);
-        if (student != null && ticket != null) {
-          await NotificationService.showRetakeNotification(
-              student.name, ticket.title);
-        }
-      }
-    }
-  }
-
-  Future<void> deleteStudent(String id) async {
-    db.students.removeWhere((s) => s.id == id);
-    db.results.removeWhere((r) => r.studentId == id);
-    _invalidateStudentCache();
-    _invalidateResultCaches();
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<Ticket> createTicket(String title) async {
-    final t = Ticket(
-      id: 't${DateTime.now().microsecondsSinceEpoch}',
-      title: title,
-      questions: const [],
-    );
-    db.tickets.add(t);
-    await _persist();
-    notifyListeners();
-    return t;
-  }
-
-  Future<void> updateTicket(Ticket ticket) async {
-    final idx = db.tickets.indexWhere((t) => t.id == ticket.id);
-    if (idx == -1) {
-      db.tickets.add(ticket);
-    } else {
-      db.tickets[idx] = ticket;
-    }
-    await _persist();
-    notifyListeners();
-  }
-
-  Future<void> deleteTicket(String id) async {
-    db.tickets.removeWhere((t) => t.id == id);
-    db.results.removeWhere((r) => r.ticketId == id);
-    _invalidateResultCaches();
-    await _persist();
-    notifyListeners();
-  }
+  // ============================================================================
+  // ИМПОРТ ИЗ JSON (ручной, если 1С ещё не выгрузила)
+  // ============================================================================
 
   Future<String?> importTicketsFromJson(String jsonString) async {
     lastImportSkipped = [];
@@ -992,11 +745,13 @@ class AppStorage extends ChangeNotifier {
             hint: qq['hint'] as String?,
           );
         }).toList();
-        db.tickets.add(Ticket(
+        final ticket = Ticket(
           id: 'import_${DateTime.now().microsecondsSinceEpoch}_$importedCount',
           title: map['title'] as String,
           questions: questions,
-        ));
+        );
+        await DatabaseService.instance.saveTicket(ticket);
+        db.tickets.add(ticket);
         importedCount++;
       }
       if (importedCount == 0) {
@@ -1005,7 +760,6 @@ class AppStorage extends ChangeNotifier {
         }
         return 'В файле не найдено билетов';
       }
-      await _persist();
       notifyListeners();
       return null;
     } catch (e) {
@@ -1013,6 +767,12 @@ class AppStorage extends ChangeNotifier {
     }
   }
 
+  /// Импорт студентов из JSON.
+  ///
+  /// Поддерживает ДВА формата:
+  /// 1. Старый: `[{login, password, name, group}]` — пароль хешируется.
+  /// 2. Новый (вариант А): `[{id, full_name, group, enroll_token_hash,
+  ///    enroll_expires_at}]` — пароля нет, студент потом зачислится по токену.
   Future<String?> importStudentsFromJson(String jsonString) async {
     lastImportSkipped = [];
     try {
@@ -1026,6 +786,37 @@ class AppStorage extends ChangeNotifier {
           continue;
         }
         final map = Map<String, dynamic>.from(item);
+
+        // Новый формат (вариант А): id + enroll_token_hash
+        final enrollHash = map['enroll_token_hash'] as String?;
+        if (enrollHash != null && enrollHash.isNotEmpty) {
+          final id = (map['id'] as String?) ??
+              '${DateTime.now().microsecondsSinceEpoch}_$importedCount';
+          final existing = await DatabaseService.instance.findById(id);
+          if (existing != null) {
+            lastImportSkipped.add(
+                'Студент «${map['full_name'] ?? id}»: уже существует');
+            continue;
+          }
+          final expiresRaw = map['enroll_expires_at'] as String?;
+          final student = Student(
+            id: id,
+            login: (map['login'] as String?) ?? id,
+            name: (map['full_name'] as String?) ?? (map['name'] as String?) ?? '',
+            group: (map['group'] as String?) ?? '',
+            role: UserRole.student,
+            enrollTokenHash: enrollHash,
+            enrollExpiresAt: expiresRaw != null
+                ? DateTime.tryParse(expiresRaw)
+                : null,
+          );
+          await DatabaseService.instance.upsertStudents([student]);
+          db.students.add(student);
+          importedCount++;
+          continue;
+        }
+
+        // Старый формат: login + password
         final err = JsonValidator.validateStudentJson(map);
         if (err != null) {
           lastImportSkipped
@@ -1033,21 +824,31 @@ class AppStorage extends ChangeNotifier {
           continue;
         }
         final login = map['login'] as String;
-        if (db.students
-            .any((s) => s.login.toLowerCase() == login.toLowerCase())) {
+        final existing = await DatabaseService.instance.findByLogin(login);
+        if (existing != null) {
           lastImportSkipped.add('Студент «$login»: логин уже занят');
           continue;
         }
         final password = map['password'] as String?;
-        db.students.add(Student(
-          id: '${DateTime.now().microsecondsSinceEpoch}_$importedCount',
+        final id = '${DateTime.now().microsecondsSinceEpoch}_$importedCount';
+        final hash = (password == null || password.isEmpty)
+            ? null
+            : PasswordHasher.hash(password);
+        await DatabaseService.instance.insertStudentRaw(
+          id: id,
+          fullName: map['name'] as String,
+          passwordHash: hash ?? '',
+          group: map['group'] as String,
           login: login,
-          password: (password == null || password.isEmpty)
-              ? ''
-              : PasswordHasher.hash(password),
+          role: 'student',
+        );
+        db.students.add(Student(
+          id: id,
+          login: login,
           name: map['name'] as String,
           group: map['group'] as String,
-          role: 'student',
+          role: UserRole.student,
+          enrolled: hash != null,
         ));
         importedCount++;
       }
@@ -1056,11 +857,173 @@ class AppStorage extends ChangeNotifier {
       }
       if (importedCount == 0) return 'В файле не найдено студентов';
       _invalidateStudentCache();
-      await _persist();
       notifyListeners();
       return null;
     } catch (e) {
       return 'Ошибка парсинга JSON: $e';
     }
+  }
+
+  // ============================================================================
+  // ОБНОВЛЕНИЕ ИЗ 1С (applySync*)
+  // ============================================================================
+
+  Future<void> applySyncStudents(List<Student> incoming) async {
+    var changed = false;
+    for (final s in incoming) {
+      final idx = db.students.indexWhere((e) =>
+          e.id == s.id ||
+          (s.login.isNotEmpty && e.login.toLowerCase() == s.login.toLowerCase()));
+      if (idx == -1) {
+        db.students.add(s);
+        await DatabaseService.instance.upsertStudents([s]);
+        changed = true;
+      } else {
+        // Сохраняем локальные флаги enrolled / isPro, обновляем данные из 1С.
+        final local = db.students[idx];
+        final merged = s.copyWith(
+          enrolled: local.enrolled,
+          isPro: local.isPro,
+        );
+        db.students[idx] = merged;
+        await DatabaseService.instance.upsertStudents([merged]);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _invalidateStudentCache();
+      notifyListeners();
+    }
+  }
+
+  Future<void> applySyncTickets(List<Ticket> incoming) async {
+    var changed = false;
+    for (final t in incoming) {
+      final idx = db.tickets.indexWhere((e) => e.id == t.id);
+      if (idx == -1) {
+        db.tickets.add(t);
+        changed = true;
+      } else {
+        db.tickets[idx] = t;
+        changed = true;
+      }
+      await DatabaseService.instance.saveTicket(t);
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> applySyncResults(List<ExamResult> incoming) async {
+    var changed = false;
+    final allResults = <ExamResult>[...db.results];
+    for (final r in incoming) {
+      final idx = allResults.indexWhere((e) => e.id == r.id);
+      if (idx != -1) {
+        allResults[idx] = r;
+      } else {
+        allResults.add(r);
+      }
+    }
+
+    final latestResults = <String, ExamResult>{};
+    final retakesAllowed = <String>{};
+
+    for (final r in allResults) {
+      final key = '${r.studentId}_${r.ticketId}';
+      if (r.isRetakeAllowed) retakesAllowed.add(key);
+      final existing = latestResults[key];
+      if (existing == null || r.date.isAfter(existing.date)) {
+        latestResults[key] = r;
+      }
+    }
+
+    final newDbResults = latestResults.entries.map((entry) {
+      final r = entry.value;
+      if (retakesAllowed.contains(entry.key) && !r.isRetakeAllowed) {
+        return r.copyWith(isRetakeAllowed: true);
+      }
+      return r;
+    }).toList();
+
+    if (newDbResults.length != db.results.length) {
+      changed = true;
+    } else {
+      for (var i = 0; i < newDbResults.length; i++) {
+        final old = db.results.firstWhere(
+          (e) => e.id == newDbResults[i].id,
+          orElse: () => newDbResults[i],
+        );
+        if (old.isRetakeAllowed != newDbResults[i].isRetakeAllowed) {
+          changed = true;
+          break;
+        }
+      }
+    }
+
+    if (changed) {
+      final newlyAllowed = <ExamResult>[];
+      for (final newR in newDbResults) {
+        final oldR = db.results.where((e) => e.id == newR.id).firstOrNull;
+        if (newR.isRetakeAllowed && (oldR == null || !oldR.isRetakeAllowed)) {
+          newlyAllowed.add(newR);
+        }
+      }
+
+      db.results = newDbResults;
+      for (final r in newDbResults) {
+        await DatabaseService.instance.saveResult(r);
+      }
+      _invalidateResultCaches();
+      notifyListeners();
+
+      for (final r in newlyAllowed) {
+        final student = studentById(r.studentId);
+        final ticket = ticketById(r.ticketId);
+        if (student != null && ticket != null) {
+          await NotificationService.showRetakeNotification(
+              student.name, ticket.title);
+        }
+      }
+    }
+  }
+
+  Future<void> deleteStudent(String id) async {
+    db.students.removeWhere((s) => s.id == id);
+    db.results.removeWhere((r) => r.studentId == id);
+    _invalidateStudentCache();
+    _invalidateResultCaches();
+    notifyListeners();
+  }
+
+  Future<String?> addStudent({
+    required String name,
+    required String group,
+    required String login,
+    required String password,
+  }) async {
+    final existing = await DatabaseService.instance.findByLogin(login);
+    if (existing != null) return 'Такой логин уже занят';
+    if (password.length < 8) return 'Пароль должен быть не короче 8 символов';
+
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    final hash = PasswordHasher.hash(password);
+    await DatabaseService.instance.insertStudentRaw(
+      id: id,
+      fullName: name,
+      passwordHash: hash,
+      group: group,
+      login: login,
+      role: 'student',
+    );
+    db.students.add(Student(
+      id: id,
+      login: login,
+      name: name,
+      group: group,
+      role: UserRole.student,
+      enrolled: true,
+    ));
+    _invalidateStudentCache();
+    notifyListeners();
+    return null;
   }
 }
