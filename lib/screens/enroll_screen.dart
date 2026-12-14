@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/enrollment_service.dart';
 import '../services/yandex_disk_api.dart';
 
 class EnrollScreen extends StatefulWidget {
   static const routeName = '/enroll';
-  final EnrollmentService enrollment;
-  const EnrollScreen({super.key, required this.enrollment});
+
   final EnrollmentService enrollment;
   const EnrollScreen({super.key, required this.enrollment});
 
@@ -56,9 +55,12 @@ class _EnrollScreenState extends State<EnrollScreen> {
       setState(() {
         _busy = false;
         _error = switch (e) {
-          EnrollError.invalidToken => 'Токен не найден. Проверьте, что 1С выгрузила students.json.',
-          EnrollError.expired => 'Срок действия токена истёк. Обратитесь к преподавателю.',
-          EnrollError.alreadyEnrolled => 'Вы уже зарегистрированы. Войдите с паролем.',
+          EnrollError.invalidToken =>
+            'Токен не найден. Проверьте, что 1С выгрузила students.json.',
+          EnrollError.expired =>
+            'Срок действия токена истёк. Обратитесь к преподавателю.',
+          EnrollError.alreadyEnrolled =>
+            'Вы уже зарегистрированы. Войдите с паролем.',
           EnrollError.network => 'Нет связи с Яндекс.Диском.',
         };
       });
@@ -133,7 +135,8 @@ class _EnrollScreenState extends State<EnrollScreen> {
               onPressed: _busy ? null : _submit,
               child: _busy
                   ? const SizedBox(
-                      width: 18, height: 18,
+                      width: 18,
+                      height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2))
                   : const Text('Зачислиться'),
             ),

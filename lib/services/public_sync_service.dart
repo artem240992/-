@@ -58,11 +58,9 @@ class PublicSyncService {
   }
 
   static Future<SyncStats> syncFromPublicUrl(String input) async {
-    // ==================== ДОБАВЛЕНО ====================
     if (isTestMode) {
       return const SyncStats(tickets: 0, students: 0, results: 0, codes: 0);
     }
-    // ====================================================
 
     final url = _decodeLink(input.trim());
     if (url.isEmpty || !url.startsWith('http')) {
@@ -190,12 +188,12 @@ class PublicSyncService {
             tickets++;
             debugPrint('YandexSync: ticket ok in array "${f.name}"');
           } catch (e) {
-            debugPrint('YandexSync: ticket parse error in array "${f.name}": $e');
+            debugPrint(
+                'YandexSync: ticket parse error in array "${f.name}": $e');
           }
         }
         continue;
       }
-      // ===================================================================
 
       // Обработка одиночного объекта (билет, студент, результат)
       if (decoded is! Map<String, dynamic>) {
@@ -231,7 +229,7 @@ class PublicSyncService {
         for (final s in (json['students'] as List)) {
           if (s is! Map) continue;
           final sm = Map<String, dynamic>.from(s);
-          final err = JsonValidator.validateStudentJson(sm);
+          final err = _validateStudent(sm);
           if (err != null) {
             debugPrint('YandexSync: student skipped in "${f.name}": $err');
             continue;
@@ -240,8 +238,10 @@ class PublicSyncService {
           students++;
         }
         debugPrint('YandexSync: students list ok "${f.name}"');
-      } else if (json['login'] != null) {
-        final err = JsonValidator.validateStudentJson(json);
+      } else if (json['login'] != null ||
+          json['enroll_token_hash'] != null ||
+          json['full_name'] != null) {
+        final err = _validateStudent(json);
         if (err != null) {
           debugPrint('YandexSync: student skipped "${f.name}": $err');
           continue;
@@ -295,7 +295,6 @@ class PublicSyncService {
         final keyDigits = _digits(p.ticketKey);
         Ticket? t;
 
-        // 1. Точное совпадение по ID
         for (final tk in ticketsDb) {
           if (tk.id == p.ticketKey) {
             t = tk;
@@ -303,7 +302,6 @@ class PublicSyncService {
           }
         }
 
-        // 2. Точное совпадение по названию
         if (t == null) {
           for (final tk in ticketsDb) {
             if (tk.title == p.ticketKey) {
@@ -313,7 +311,6 @@ class PublicSyncService {
           }
         }
 
-        // 3. Нечеткое совпадение по цифрам
         if (t == null && keyDigits.isNotEmpty) {
           for (final tk in ticketsDb) {
             if (_digits(tk.id) == keyDigits || _digits(tk.title) == keyDigits) {
@@ -357,19 +354,21 @@ class PublicSyncService {
   static Future<void> publishRetake(ExamResult result) async {
     final storage = AppStorage.instance;
     final student = storage.db.students.firstWhere(
-          (s) => s.id == result.studentId,
+      (s) => s.id == result.studentId,
+      // ИСПРАВЛЕНО: убрано поле password, role = enum UserRole.student
       orElse: () => const Student(
         id: '',
-        login: 'unknown',
-        password: '',
+        login: '',
         name: '',
         group: '',
-        role: '',
+        role: UserRole.student,
       ),
     );
     final ticket = storage.ticketById(result.ticketId);
 
-    if (ticket != null && student.login != 'unknown') {
+    // ИСПРАВЛЕНО: проверяем id (а не login — у зачисленных по токену
+    // login может совпадать с id или быть пустым)
+    if (ticket != null && student.id.isNotEmpty) {
       await YandexDiskService().uploadRetake(
         result: result,
         ticket: ticket,
@@ -414,25 +413,25 @@ class PublicSyncService {
     if (login.isEmpty && name.isEmpty) return null;
 
     final ticketKey =
-    (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
+        (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
 
     final score = _asInt(result['score']);
     final total = _asInt(result['total'] ?? result['maxScore'] ?? 0);
     final dateRaw = (result['date'] ??
-        result['finishedAt'] ??
-        result['finished_at'] ??
-        result['timestamp'] ??
-        '')
+            result['finishedAt'] ??
+            result['finished_at'] ??
+            result['timestamp'] ??
+            '')
         .toString();
     final date = DateTime.tryParse(dateRaw) ?? DateTime.now();
 
     final id = (result['id'] ??
-        'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
+            'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
         .toString();
 
     final percentRaw = result['percent'];
     final percent =
-    percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
+        percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
 
     final passedRaw = result['passed'];
     final passed = passedRaw is bool
@@ -507,7 +506,7 @@ class PublicSyncService {
       final href = (jsonDecode(resp.body) as Map<String, dynamic>)['href'];
       if (href is! String) return null;
       final fileResp =
-      await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
+          await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
       debugPrint('YandexSync: download "$path" HTTP ${fileResp.statusCode}');
       return fileResp.statusCode == 200
           ? utf8.decode(fileResp.bodyBytes)
@@ -518,39 +517,76 @@ class PublicSyncService {
     }
   }
 
-  static Student _studentFromJson(Map<String, dynamic> s) => Student(
-    id: (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
-        .toString(),
-    name: s['name'] as String? ?? 'Без имени',
-    group: (s['group'] as String?) ?? '',
-    login: (s['login'] as String?) ?? '',
-    password: (s['password'] as String?) ?? '',
-    role: (s['role'] as String?) ?? 'student',
-    allowedGroups: (s['allowed_groups'] as List?)
-        ?.map((e) => e.toString())
-        .toList() ??
-        const [],
-  );
+  /// Проверка студента: поддерживает и новый формат (enroll_token_hash),
+  /// и старый (password + login), и «уже зачисленный» (только id + имя).
+  static String? _validateStudent(Map<String, dynamic> s) {
+    final hasToken = s['enroll_token_hash'] is String &&
+        (s['enroll_token_hash'] as String).isNotEmpty;
+    if (hasToken) {
+      if (s['id'] == null || s['id'].toString().isEmpty) {
+        return 'нет поля id';
+      }
+      return null;
+    }
+
+    // Уже зачисленный из 1С (без токена, без пароля) — достаточно id и имени.
+    if (s['id'] != null &&
+        s['id'].toString().isNotEmpty &&
+        (s['full_name'] != null || s['name'] != null)) {
+      return null;
+    }
+
+    // Старый формат — прогоняем через валидатор.
+    return JsonValidator.validateStudentJson(s);
+  }
+
+  /// ИСПРАВЛЕНО: убрано поле password, role теперь enum UserRole,
+  /// поддержаны поля нового формата 1С (full_name / enroll_token_hash /
+  /// enroll_expires_at).
+  static Student _studentFromJson(Map<String, dynamic> s) {
+    final id = (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
+        .toString();
+    final login = (s['login'] as String?) ?? '';
+    final name =
+        (s['full_name'] as String?) ?? (s['name'] as String?) ?? 'Без имени';
+    final expiresRaw = s['enroll_expires_at'] as String?;
+    final enrollHash = s['enroll_token_hash'] as String?;
+
+    return Student(
+      id: id,
+      name: name,
+      group: (s['group'] as String?) ?? '',
+      login: login.isNotEmpty ? login : id,
+      role: UserRoleX.fromCode(s['role'] as String?),
+      allowedGroups:
+          (s['allowed_groups'] as List?)?.map((e) => e.toString()).toList() ??
+              const [],
+      enrollTokenHash: enrollHash,
+      enrollExpiresAt:
+          expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
+      enrolled: s['enrolled'] as bool? ?? false,
+    );
+  }
 
   static Ticket _ticketFromJson(Map<String, dynamic> data) {
     final questions = (data['questions'] as List)
         .map((q) => Question(
-      text: q['text'] as String,
-      options: List<String>.from(q['options'] as List),
-      correct: q['correct'] as int,
-      hint: q['hint'] as String?,
-    ))
+              text: q['text'] as String,
+              options: List<String>.from(q['options'] as List),
+              correct: q['correct'] as int,
+              hint: q['hint'] as String?,
+            ))
         .toList();
     return Ticket(
       id: (data['id'] ??
-          data['title'] ??
-          'ticket_${DateTime.now().millisecondsSinceEpoch}')
+              data['title'] ??
+              'ticket_${DateTime.now().millisecondsSinceEpoch}')
           .toString(),
       title: data['title'] as String? ?? 'Билет',
       questions: questions,
       allowedGroups: (data['allowed_groups'] as List?)
-          ?.map((e) => e.toString())
-          .toList() ??
+              ?.map((e) => e.toString())
+              .toList() ??
           const [],
     );
   }

@@ -49,12 +49,10 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
-    // Автосинхронизация при запуске
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncData(silent: true);
     });
 
-    // Периодическая синхронизация раз в 5 минут
     _syncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       _syncData(silent: true);
     });
@@ -71,7 +69,7 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _syncData(silent: true); // Синхронизация при возврате из фона
+      _syncData(silent: true);
     }
   }
 
@@ -108,7 +106,6 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => _syncError = true);
 
-      // Улучшенная обработка ошибок
       String errorText = 'Ошибка синхронизации';
       final errStr = e.toString().toLowerCase();
       if (errStr.contains('socket') ||
@@ -183,8 +180,8 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
                   TextFormField(
                     controller: passCtrl,
                     decoration: const InputDecoration(labelText: 'Пароль'),
-                    validator: (v) => (v == null || v.length < 4)
-                        ? 'Минимум 4 символа'
+                    validator: (v) => (v == null || v.length < 8)
+                        ? 'Минимум 8 символов'
                         : null,
                   ),
                   if (error != null) ...[
@@ -330,7 +327,7 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
             '    "name": "Иванов Иван",\n'
             '    "group": "ИС-21",\n'
             '    "login": "ivanov",\n'
-            '    "password": "1234"\n'
+            '    "password": "12345678"\n'
             '  }\n'
             ']',
             style: TextStyle(fontFamily: 'monospace', fontSize: 12),
@@ -417,7 +414,6 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
     final teacher = storage.currentUser!;
     final allTickets = storage.db.tickets;
 
-    // Фильтрация по группам и поиску
     final tickets = allTickets.where((t) {
       final groupMatch = teacher.allowedGroups.isEmpty ||
           t.allowedGroups.isEmpty ||
@@ -924,8 +920,8 @@ class _StudentsTab extends StatelessWidget {
     final storage = AppStorage.instance;
     final teacher = storage.currentUser!;
 
-    final allStudents =
-        storage.db.students.where((s) => s.role == 'student').toList();
+    // ИСПРАВЛЕНО: s.role == 'student' → s.isStudent
+    final allStudents = storage.db.students.where((s) => s.isStudent).toList();
 
     final filteredStudents = allStudents.where((s) {
       final groupMatch = teacher.allowedGroups.isEmpty ||
@@ -1079,15 +1075,16 @@ class _TeacherResultsTabState extends State<_TeacherResultsTab> {
       ..sort((a, b) => b.date.compareTo(a.date));
 
     final results = allResults.where((r) {
+      // ИСПРАВЛЕНО: orElse без password + UserRole.student
       final student = storage.db.students.firstWhere(
         (s) => s.id == r.studentId,
         orElse: () => const Student(
-            id: '',
-            login: '',
-            password: '',
-            name: '',
-            group: '',
-            role: 'student'),
+          id: '',
+          login: '',
+          name: '',
+          group: '',
+          role: UserRole.student,
+        ),
       );
       final ticket = storage.ticketById(r.ticketId);
 
@@ -1113,15 +1110,15 @@ class _TeacherResultsTabState extends State<_TeacherResultsTab> {
       itemCount: results.length,
       itemBuilder: (context, i) {
         final r = results[i];
+        // ИСПРАВЛЕНО: orElse без password + UserRole.student
         final student = storage.db.students.firstWhere(
           (s) => s.id == r.studentId,
           orElse: () => const Student(
             id: '',
             login: '',
-            password: '',
             name: '—',
             group: '—',
-            role: 'student',
+            role: UserRole.student,
           ),
         );
         final ticket = storage.ticketById(r.ticketId);
@@ -1191,7 +1188,6 @@ class _TeacherResultsTabState extends State<_TeacherResultsTab> {
                             storage.db.results.firstWhere((e) => e.id == r.id);
                         await PublicSyncService.publishRetake(updatedResult);
                       } catch (e) {
-                        // Откатываем изменения, если не удалось отправить
                         await storage.consumeRetake(r.studentId, r.ticketId);
                         if (mounted) setState(() {});
                         if (context.mounted) {
@@ -1440,8 +1436,9 @@ class _TeacherProfileTab extends StatefulWidget {
 class _TeacherProfileTabState extends State<_TeacherProfileTab> {
   Future<void> _editGroups() async {
     final storage = AppStorage.instance;
+    // ИСПРАВЛЕНО: role == 'student' → isStudent
     final allGroups = storage.db.students
-        .where((s) => s.role == 'student')
+        .where((s) => s.isStudent)
         .map((s) => s.group)
         .where((g) => g.isNotEmpty)
         .toSet()
@@ -1509,8 +1506,9 @@ class _TeacherProfileTabState extends State<_TeacherProfileTab> {
     final storage = AppStorage.instance;
     final user = widget.user;
 
+    // ИСПРАВЛЕНО: role == 'student' → isStudent
     final teacherStudents = storage.db.students
-        .where((s) => s.role == 'student')
+        .where((s) => s.isStudent)
         .where((s) =>
             user.allowedGroups.isEmpty || user.allowedGroups.contains(s.group))
         .length;
@@ -1570,8 +1568,6 @@ class _TeacherProfileTabState extends State<_TeacherProfileTab> {
           ],
         ),
         const SizedBox(height: 18),
-
-        // --- Мои группы ---
         Card(
           child: ListTile(
             leading: const Icon(Icons.group_outlined),
@@ -1586,7 +1582,6 @@ class _TeacherProfileTabState extends State<_TeacherProfileTab> {
           ),
         ),
         const SizedBox(height: 18),
-
         FilledButton.icon(
           onPressed: () async {
             final err = await ExportService.exportTeacherData();
@@ -1606,7 +1601,6 @@ class _TeacherProfileTabState extends State<_TeacherProfileTab> {
           ),
         ),
         const SizedBox(height: 10),
-
         OutlinedButton.icon(
           onPressed: () async {
             final result = await ExportService.exportLessons();
@@ -1631,7 +1625,6 @@ class _TeacherProfileTabState extends State<_TeacherProfileTab> {
           ),
         ),
         const SizedBox(height: 18),
-
         OutlinedButton.icon(
           onPressed: storage.logout,
           icon: const Icon(Icons.logout, size: 18),

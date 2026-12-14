@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'models.dart';
@@ -13,14 +14,12 @@ import 'screens/teacher_home.dart';
 import 'services/database_service.dart';
 import 'services/enrollment_service.dart';
 import 'services/notification_service.dart';
+import 'services/token_storage.dart';
 import 'services/yandex_disk_api.dart';
 import 'data/repositories/student_repository.dart';
 import 'storage.dart';
 import 'theme.dart';
 
-/// Глобальные сервисы, доступные из любого экрана.
-/// Для простоты — без DI-контейнера; при желании можно завернуть
-/// в `ServiceLocator` или `Provider`.
 late final DatabaseService db;
 late final StudentRepository studentRepository;
 late final EnrollmentService enrollmentService;
@@ -31,22 +30,26 @@ Future<void> main() async {
 
   await NotificationService.init();
 
-  // Настольные платформы: sqflite работает только через FFI-бэкенд.
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
 
-  // Инициализация БД (миграция паролей → хеши выполнится автоматически
-  // при открытии БД, т.к. версия поднята до 6).
   db = DatabaseService.instance;
-  await db.database; // прогрев + миграция
+  await db.database; // прогрев + миграция при необходимости
   studentRepository = StudentRepository(db);
 
-  // Yandex Disk API. Токен берём из --dart-define=YANDEX_OAUTH=...
-  // (или из TokenStorage, если он сохранён после AccessCodeGate).
+  // Токен: сначала из --dart-define, затем из TokenStorage.
+  final envToken = const String.fromEnvironment('YANDEX_OAUTH');
+  String? savedToken;
+  try {
+    savedToken = await TokenStorage.read();
+  } catch (_) {
+    // secure storage может быть недоступен — не критично
+  }
+
   yandexDiskApi = YandexDiskApi(
-    accessToken: const String.fromEnvironment('YANDEX_OAUTH'),
+    accessToken: (envToken.isNotEmpty ? envToken : savedToken) ?? '',
   );
 
   enrollmentService = EnrollmentService(
@@ -55,7 +58,6 @@ Future<void> main() async {
     clock: DateTime.now,
   );
 
-  // Тему грузим до runApp, чтобы заставка сразу была в правильных цветах
   await ThemeController.load();
 
   runApp(const ExamApp());
@@ -78,8 +80,6 @@ class _ExamAppState extends State<ExamApp> {
   }
 
   Future<void> _init() async {
-    // Загружаем настройки пользователя и локальные данные.
-    // Искусственная 10-секундная задержка удалена.
     await AppStorage.instance.load();
 
     if (mounted) {
@@ -94,31 +94,47 @@ class _ExamAppState extends State<ExamApp> {
       builder: (context, _) => MaterialApp(
         title: 'Экзамен',
         debugShowCheckedModeBanner: false,
+
+        // ВАЖНО: без этих делегатов TextField падает с
+        // "No MaterialLocalizations found".
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [
+          Locale('ru', 'RU'),
+          Locale('en', 'US'),
+        ],
+        locale: const Locale('ru', 'RU'),
+
         theme: _buildTheme(Brightness.light),
         darkTheme: _buildTheme(Brightness.dark),
         themeMode: ThemeController.mode.value,
+
         routes: {
           LessonsListScreen.routeName: (_) => const LessonsListScreen(),
           EnrollScreen.routeName: (_) => EnrollScreen(
-                enrollment: enrollmentService,
-              ),
+            enrollment: enrollmentService,
+          ),
         },
+
         home: AnimatedSwitcher(
           duration: const Duration(milliseconds: 600),
           child: _isLoading
               ? const SplashScreen()
               : ValueListenableBuilder<Student?>(
-                  valueListenable: AppStorage.instance.currentUserNotifier,
-                  builder: (context, user, _) {
-                    if (user == null) {
-                      return const AuthScreen();
-                    }
-                    if (user.isTeacher || user.isAdmin) {
-                      return const TeacherHome();
-                    }
-                    return const StudentHome();
-                  },
-                ),
+            valueListenable: AppStorage.instance.currentUserNotifier,
+            builder: (context, user, _) {
+              if (user == null) {
+                return const AuthScreen();
+              }
+              if (user.isTeacher || user.isAdmin) {
+                return const TeacherHome();
+              }
+              return const StudentHome();
+            },
+          ),
         ),
       ),
     );
@@ -169,8 +185,9 @@ class _ExamAppState extends State<ExamApp> {
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(52),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          textStyle:
+          const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -178,7 +195,7 @@ class _ExamAppState extends State<ExamApp> {
         fillColor: c.surfaceAlt,
         hintStyle: TextStyle(color: c.textTertiary),
         contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide(color: c.border),
@@ -210,7 +227,7 @@ class _ExamAppState extends State<ExamApp> {
         titleTextStyle: TextStyle(
             fontSize: 18, fontWeight: FontWeight.w700, color: c.textPrimary),
         contentTextStyle:
-            TextStyle(fontSize: 14, height: 1.4, color: c.textSecondary),
+        TextStyle(fontSize: 14, height: 1.4, color: c.textSecondary),
       ),
     );
   }

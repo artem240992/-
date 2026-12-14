@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart';
 
 class PasswordHasher {
-  static const int _iterations = 100_000;
+  static const int _iterations = 100000;
   static const int _keyLength = 32;
   static const int _saltLength = 16;
   static const String _alg = 'pbkdf2-sha256';
