@@ -4,13 +4,19 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../services/database_service.dart';
 import '../services/export_service.dart';
+import '../services/outbox_service.dart';
 import '../services/public_sync_service.dart';
+import '../services/token_storage.dart';
+import '../services/yandex_disk_api.dart';
 import '../storage.dart';
 import '../theme.dart';
 import '../utils.dart';
+import '../widgets/skeleton.dart';
+import '../widgets/sync_progress_banner.dart';
 import 'exam_screen.dart';
 import 'result_screen.dart';
 import 'settings_screen.dart';
+import '../services/service_locator.dart';
 
 class StudentHome extends StatefulWidget {
   const StudentHome({super.key});
@@ -23,6 +29,7 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
   int _index = 0;
   bool _syncing = false;
   bool _syncError = false;
+  bool _loadingTickets = true;
   Timer? _syncTimer;
 
   String _searchQuery = '';
@@ -42,12 +49,10 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _loadTickets();
 
-    // Автосинхронизация при запуске
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncData(silent: true);
     });
 
-    // Периодическая синхронизация раз в 5 минут
     _syncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       _syncData(silent: true);
     });
@@ -64,11 +69,12 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _syncData(silent: true); // Синхронизация при возврате из фона
+      _syncData(silent: true);
     }
   }
 
   Future<void> _loadTickets() async {
+    if (mounted) setState(() => _loadingTickets = true);
     try {
       var list = await DatabaseService.instance.loadTickets();
       final group = AppStorage.instance.currentUser?.group ?? '';
@@ -78,8 +84,13 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
         list = const [];
       }
       if (!mounted) return;
-      setState(() => _tickets = list);
-    } catch (_) {}
+      setState(() {
+        _tickets = list;
+        _loadingTickets = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingTickets = false);
+    }
   }
 
   Future<void> _syncData({bool silent = false}) async {
@@ -116,8 +127,8 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       setState(() => _syncError = true);
+      if (silent) return;
 
-      // Улучшенная обработка ошибок
       String errorText = 'Ошибка синхронизации';
       final errStr = e.toString().toLowerCase();
       if (errStr.contains('socket') ||
@@ -197,18 +208,30 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
     if (result == null || !mounted) return;
 
     await AppStorage.instance.addResult(result);
+
+// Offline-first: кладём результат в outbox, чтобы отправить на Диск
+// при появлении сети. Фоновая отправка уже идёт в main.dart,
+// но если сети нет — запись останется в очереди до следующего прохода.
+    await OutboxService.instance.enqueue(
+      OutboxKind.result,
+      {
+        'student_id': result.studentId,
+        'ticket_id': result.ticketId,
+        'date': result.date.toIso8601String(),
+        'result': result.toDiskJson(),
+      },
+    );
+    try {
+      await OutboxService.instance.processPending(
+        ServiceLocator.instance.yandexDiskApi,
+      );
+    } catch (_) {
+      // нет сети — уйдёт позже
+    }
+
     if (!mounted) return;
 
     setState(() {});
-
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ResultScreen(result: result, ticket: shuffledTicket),
-        fullscreenDialog: true,
-      ),
-    );
-
-    if (mounted) setState(() {});
   }
 
   void _showSnack(String text, {required bool isError}) {
@@ -309,6 +332,7 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
         builder: (context, _) {
           return Column(
             children: [
+              const SyncProgressBanner(),
               if (_index == 0) _buildSearchBar(),
               Expanded(
                 child: IndexedStack(
@@ -317,7 +341,8 @@ class _StudentHomeState extends State<StudentHome> with WidgetsBindingObserver {
                     _TicketsTab(
                         onStart: _startExam,
                         tickets: _tickets,
-                        searchQuery: _searchQuery),
+                        searchQuery: _searchQuery,
+                        isLoading: _loadingTickets),
                     const _HistoryTab(),
                     const _ProfileTab(),
                   ],
@@ -358,27 +383,30 @@ class _TicketsTab extends StatelessWidget {
   final void Function(Ticket) onStart;
   final List<Ticket> tickets;
   final String searchQuery;
+  final bool isLoading;
 
   const _TicketsTab({
     required this.onStart,
     required this.tickets,
     required this.searchQuery,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (isLoading) return const SkeletonList(count: 6, height: 96);
+
     final c = AppColors.of(context);
     final storage = AppStorage.instance;
     final user = storage.currentUser!;
-    final results = storage.resultsFor(user.id); // Кэш O(1)
-    final best = storage.bestResultsFor(user.id); // Кэш O(1)
+    final results = storage.resultsFor(user.id);
+    final best = storage.bestResultsFor(user.id);
 
     final filteredTickets = tickets
         .where((t) =>
             searchQuery.isEmpty || t.title.toLowerCase().contains(searchQuery))
         .toList();
 
-    // Предвычисляем результаты по билетам один раз за O(N)
     final resultsByTicket = <String, List<ExamResult>>{};
     for (final r in results) {
       resultsByTicket.putIfAbsent(r.ticketId, () => []).add(r);
@@ -430,8 +458,6 @@ class _TicketsTab extends StatelessWidget {
         ...List.generate(filteredTickets.length, (i) {
           final t = filteredTickets[i];
           final b = best[t.id];
-
-          // Используем предвычисленный Map, чтобы не сортировать каждый раз
           final ticketResults = resultsByTicket[t.id] ?? const [];
           final latest = ticketResults.isNotEmpty ? ticketResults.first : null;
 
@@ -540,8 +566,8 @@ class _TicketTile extends StatelessWidget {
 }
 
 class _StatusBadge extends StatelessWidget {
-  final ExamResult? result; // Лучший результат
-  final ExamResult? latestResult; // Последняя попытка
+  final ExamResult? result;
+  final ExamResult? latestResult;
 
   const _StatusBadge({required this.result, this.latestResult});
 
@@ -648,7 +674,6 @@ class _HistoryTab extends StatelessWidget {
     final c = AppColors.of(context);
     final storage = AppStorage.instance;
 
-    // ВАЖНО: Делаем копию списка [...], чтобы не мутировать кэш storage.resultsFor()
     final results = [...storage.resultsFor(storage.currentUser!.id)]
       ..sort((a, b) => b.date.compareTo(a.date));
 

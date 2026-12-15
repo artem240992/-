@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 
 import '../data/repositories/student_repository.dart';
 import 'enroll_rate_limiter.dart';
+import 'outbox_service.dart';
 import 'yandex_disk_api.dart';
 
 enum EnrollError {
@@ -28,7 +29,6 @@ class EnrollmentService {
   final EnrollRateLimiter rateLimiter;
 
   static const _studentsPath = '/students/students.json';
-  static const _enrolledPath = '/students/enrolled.json';
 
   Future<Map<String, dynamic>> _loadRoster() async {
     String? raw;
@@ -51,7 +51,7 @@ class EnrollmentService {
   }
 
   Future<({String id, String fullName, String? group, String? examId})>
-  resolveToken(String token) async {
+      resolveToken(String token) async {
     if (!await rateLimiter.isAllowed()) {
       throw EnrollError.rateLimited;
     }
@@ -71,7 +71,7 @@ class EnrollmentService {
   }
 
   Future<({String id, String fullName, String? group, String? examId})>
-  _doResolveToken(String token) async {
+      _doResolveToken(String token) async {
     final roster = await _loadRoster();
     final list = roster['students'];
     if (list is! List) {
@@ -81,7 +81,6 @@ class EnrollmentService {
     final tokenHash = sha256.convert(utf8.encode(token.trim())).toString();
     final now = clock();
 
-    // Проход 1 — ищем точное совпадение хеша.
     for (final raw in list) {
       if (raw is! Map) continue;
       final s = Map<String, dynamic>.from(raw);
@@ -91,7 +90,6 @@ class EnrollmentService {
       final id = s['id'] as String?;
       if (id == null || id.isEmpty) continue;
 
-      // Отозванный токен (хеш сохранён, флаг стоит).
       if (s['enroll_revoked'] == true) {
         throw EnrollError.revoked;
       }
@@ -109,23 +107,20 @@ class EnrollmentService {
       }
 
       return (
-      id: id,
-      fullName: (s['full_name'] as String?) ?? '',
-      group: s['group'] as String?,
-      examId: s['exam_id'] as String?,
+        id: id,
+        fullName: (s['full_name'] as String?) ?? '',
+        group: s['group'] as String?,
+        examId: s['exam_id'] as String?,
       );
     }
 
-    // Проход 2 — если не нашли по хешу, проверяем: есть ли в ростере
-    // отозванные студенты без активного хеша. В этом случае считаем,
-    // что токен отозван (точнее не определить — хеша уже нет).
+    // Если не нашли по хешу — проверяем, есть ли отозванные без хеша.
     for (final raw in list) {
       if (raw is! Map) continue;
       final s = Map<String, dynamic>.from(raw);
-      final revoked = s['enroll_revoked'] == true;
-      final hash = s['enroll_token_hash'] as String?;
-      final hasHash = hash != null && hash.isNotEmpty;
-      if (revoked && !hasHash) {
+      if (s['enroll_revoked'] == true &&
+          (s['enroll_token_hash'] == null ||
+              (s['enroll_token_hash'] as String).isEmpty)) {
         throw EnrollError.revoked;
       }
     }
@@ -153,35 +148,17 @@ class EnrollmentService {
     await _appendEnrolled(studentId);
   }
 
+  /// Кладём запись в outbox и пытаемся сразу отправить.
+  /// Если сети нет — уйдёт позже (processPending в main.dart, раз в 5 минут).
   Future<void> _appendEnrolled(String studentId) async {
-    Map<String, dynamic> current = {'enrolled': <String>[]};
-
-    String? raw;
-    for (final path in [_enrolledPath, '/exam_data/enrolled.json']) {
-      try {
-        raw = await api.downloadText(path);
-        if (raw != null) break;
-      } on YandexDiskException {
-        // 404 — нормально
-      }
-    }
-
-    if (raw != null && raw.trim().isNotEmpty) {
-      try {
-        final parsed = jsonDecode(raw);
-        if (parsed is Map<String, dynamic>) current = parsed;
-      } catch (_) {
-        // битый файл — перезапишем чистым
-      }
-    }
-
-    final list = (current['enrolled'] as List? ?? const [])
-        .map((e) => e.toString())
-        .toList();
-    if (!list.contains(studentId)) {
-      list.add(studentId);
-      current['enrolled'] = list;
-      await api.uploadText(_enrolledPath, jsonEncode(current));
+    await OutboxService.instance.enqueue(
+      OutboxKind.enrolled,
+      {'student_id': studentId},
+    );
+    try {
+      await OutboxService.instance.processPending(api);
+    } catch (_) {
+      // нет сети — запись останется в очереди
     }
   }
 }

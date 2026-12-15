@@ -37,7 +37,7 @@ class DatabaseService {
 
     return openDatabase(
       path,
-      version: 6,
+      version: 8,
       onCreate: (db, version) async {
         await _createStudentsTable(db);
         await db.execute('''
@@ -55,10 +55,12 @@ class DatabaseService {
           )
         ''');
         await _createLessonTables(db);
+        await _createOutboxTable(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
-          await db.execute('ALTER TABLE tickets ADD COLUMN allowed_groups TEXT');
+          await db
+              .execute('ALTER TABLE tickets ADD COLUMN allowed_groups TEXT');
         }
         if (oldVersion < 3) {
           await _createLessonTables(db);
@@ -70,8 +72,8 @@ class DatabaseService {
               "ALTER TABLE lessons ADD COLUMN pair_count INTEGER DEFAULT 1");
         }
         if (oldVersion < 5) {
-          await db.execute(
-              "ALTER TABLE attendance_records ADD COLUMN grade TEXT");
+          await db
+              .execute("ALTER TABLE attendance_records ADD COLUMN grade TEXT");
         }
         if (oldVersion < 6) {
           await _migratePasswordsToHashes(db);
@@ -83,16 +85,19 @@ class DatabaseService {
           );
           await _safeAddColumn(db, 'results', 'ticket_title', 'TEXT');
         }
+        if (oldVersion < 8) {
+          await _createOutboxTable(db);
+        }
       },
     );
   }
 
   Future<void> _safeAddColumn(
-      Database db,
-      String table,
-      String column,
-      String definition,
-      ) async {
+    Database db,
+    String table,
+    String column,
+    String definition,
+  ) async {
     final cols = await db.rawQuery('PRAGMA table_info($table)');
     final has = cols.any((c) => c['name'] == column);
     if (!has) {
@@ -116,6 +121,23 @@ class DatabaseService {
         enroll_expires_at TEXT
       )
     ''');
+  }
+
+  Future<void> _createOutboxTable(Database db) async {
+    await db.execute('''
+    CREATE TABLE IF NOT EXISTS outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      attempts INTEGER DEFAULT 0,
+      next_retry_at INTEGER DEFAULT 0,
+      last_error TEXT,
+      status TEXT DEFAULT 'pending'
+    )
+  ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_outbox_next ON outbox(status, next_retry_at)');
   }
 
   Future<void> _createLessonTables(Database db) async {
@@ -150,7 +172,7 @@ class DatabaseService {
   // ==================== МИГРАЦИЯ ПАРОЛЕЙ ====================
 
   static bool _isHex(String s) => s.codeUnits.every((c) =>
-  (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x30 && c <= 0x39) ||
       (c >= 0x41 && c <= 0x46) ||
       (c >= 0x61 && c <= 0x66));
 
@@ -175,19 +197,19 @@ class DatabaseService {
           'ALTER TABLE students ADD COLUMN enrolled INTEGER DEFAULT 0');
     }
     if (!colNames.contains('is_pro')) {
-      await db.execute(
-          'ALTER TABLE students ADD COLUMN is_pro INTEGER DEFAULT 0');
+      await db
+          .execute('ALTER TABLE students ADD COLUMN is_pro INTEGER DEFAULT 0');
     }
     if (!colNames.contains('allowed_groups')) {
       await db.execute('ALTER TABLE students ADD COLUMN allowed_groups TEXT');
     }
     if (!colNames.contains('enroll_token_hash')) {
-      await db.execute(
-          'ALTER TABLE students ADD COLUMN enroll_token_hash TEXT');
+      await db
+          .execute('ALTER TABLE students ADD COLUMN enroll_token_hash TEXT');
     }
     if (!colNames.contains('enroll_expires_at')) {
-      await db.execute(
-          'ALTER TABLE students ADD COLUMN enroll_expires_at TEXT');
+      await db
+          .execute('ALTER TABLE students ADD COLUMN enroll_expires_at TEXT');
     }
 
     if (colNames.contains('password')) {
@@ -221,7 +243,7 @@ class DatabaseService {
 
     await db.execute(
       "UPDATE students SET enrolled = 1 "
-          "WHERE password_hash IS NOT NULL AND password_hash != '' AND enrolled = 0",
+      "WHERE password_hash IS NOT NULL AND password_hash != '' AND enrolled = 0",
     );
   }
 
@@ -406,7 +428,7 @@ class DatabaseService {
     final db = await database;
     final rows = await db.rawQuery(
       'SELECT DISTINCT "group" AS g FROM students '
-          'WHERE role = ? AND "group" <> "" ORDER BY g COLLATE NOCASE',
+      'WHERE role = ? AND "group" <> "" ORDER BY g COLLATE NOCASE',
       ['student'],
     );
     return rows.map((r) => r['g'] as String).toList();
@@ -424,11 +446,8 @@ class DatabaseService {
       login: login,
       role: UserRoleX.fromCode(r['role'] as String?),
       isPro: (r['is_pro'] as int? ?? 0) == 1,
-      allowedGroups: rawGroups
-          ?.split(',')
-          .where((s) => s.isNotEmpty)
-          .toList() ??
-          const [],
+      allowedGroups:
+          rawGroups?.split(',').where((s) => s.isNotEmpty).toList() ?? const [],
       enrolled: (r['enrolled'] as int? ?? 0) == 1,
       enrollTokenHash: r['enroll_token_hash'] as String?,
       enrollExpiresAt: r['enroll_expires_at'] != null
@@ -447,7 +466,7 @@ class DatabaseService {
         'id': t.id,
         'title': t.title,
         'questions_json':
-        jsonEncode(t.questions.map((q) => q.toJson()).toList()),
+            jsonEncode(t.questions.map((q) => q.toJson()).toList()),
         'allowed_groups': jsonEncode(t.allowedGroups),
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -586,12 +605,12 @@ class DatabaseService {
 
       final records = recRows
           .map((r) => AttendanceRecord(
-        studentId: r['student_id'] as String,
-        studentName: r['student_name'] as String,
-        status: AttendanceStatus.fromCode(r['status'] as String?),
-        grade: r['grade'] as String?,
-        note: r['note'] as String?,
-      ))
+                studentId: r['student_id'] as String,
+                studentName: r['student_name'] as String,
+                status: AttendanceStatus.fromCode(r['status'] as String?),
+                grade: r['grade'] as String?,
+                note: r['note'] as String?,
+              ))
           .toList();
 
       result.add(Lesson(

@@ -17,6 +17,8 @@ import 'lessons_list_screen.dart';
 import 'ticket_editor.dart';
 import 'ticket_groups_screen.dart';
 import 'settings_screen.dart';
+import '../widgets/skeleton.dart';
+import '../widgets/sync_progress_banner.dart';
 
 class TeacherHome extends StatefulWidget {
   const TeacherHome({super.key});
@@ -105,6 +107,7 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
     } catch (e) {
       if (!mounted) return;
       setState(() => _syncError = true);
+      if (silent) return;
 
       String errorText = 'Ошибка синхронизации';
       final errStr = e.toString().toLowerCase();
@@ -801,6 +804,7 @@ class _TeacherHomeState extends State<TeacherHome> with WidgetsBindingObserver {
 
           return Column(
             children: [
+              const SyncProgressBanner(),
               if (showSearch) _buildSearchBar(),
               Expanded(
                 child: IndexedStack(
@@ -1310,7 +1314,7 @@ class _LessonsTabState extends State<_LessonsTab> {
             .where((l) => teacher.allowedGroups.contains(l.group))
             .toList();
 
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonList(count: 5, height: 88);
 
     if (visibleLessons.isEmpty) {
       return ListView(

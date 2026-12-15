@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart'
     show kDebugMode, kProfileMode, kReleaseMode;
 
 import 'models.dart';
+import 'screens/about_screen.dart';
 import 'screens/auth_screen.dart';
 import 'screens/enroll_screen.dart';
 import 'screens/first_run_screen.dart';
@@ -18,11 +20,13 @@ import 'screens/teacher_home.dart';
 import 'services/database_service.dart';
 import 'services/enrollment_service.dart';
 import 'services/notification_service.dart';
+import 'services/outbox_service.dart';
 import 'services/token_storage.dart';
 import 'services/yandex_disk_api.dart';
 import 'data/repositories/student_repository.dart';
 import 'storage.dart';
 import 'theme.dart';
+import 'services/service_locator.dart';
 
 late final DatabaseService db;
 late final StudentRepository studentRepository;
@@ -40,15 +44,10 @@ Future<void> main() async {
   }
 
   db = DatabaseService.instance;
-  await db.database; // прогрев + миграция при необходимости
+  await db.database;
   studentRepository = StudentRepository(db);
 
-  // Токен OAuth берётся ТОЛЬКО из flutter_secure_storage (TokenStorage).
-  // В бинарник токен не зашивается. Если токена нет — EnrollScreen
-  // покажет «Токен Яндекс.Диска не настроен. Подключите папку через QR».
-  yandexDiskApi = YandexDiskApi(
-    tokenProvider: () => TokenStorage.read(),
-  );
+  yandexDiskApi = ServiceLocator.instance.yandexDiskApi;
 
   enrollmentService = EnrollmentService(
     api: yandexDiskApi,
@@ -71,11 +70,18 @@ class ExamApp extends StatefulWidget {
 class _ExamAppState extends State<ExamApp> {
   bool _isLoading = true;
   bool _needsFirstRun = false;
+  Timer? _outboxTimer;
 
   @override
   void initState() {
     super.initState();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _outboxTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -88,11 +94,21 @@ class _ExamAppState extends State<ExamApp> {
 
     // Release: если в БД нет ни одного пользователя — показываем экран
     // создания первого администратора с паролем, который вводит пользователь.
-    // Никаких дефолтных паролей в release.
     if (kReleaseMode) {
       final hasUsers = await AppStorage.instance.hasAnyUsers();
       _needsFirstRun = !hasUsers;
     }
+
+    // Offline-first: отправляем «застрявшие» исходящие во ВСЕХ режимах.
+    try {
+      await OutboxService.instance.processPending(yandexDiskApi);
+    } catch (_) {}
+
+    _outboxTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      try {
+        await OutboxService.instance.processPending(yandexDiskApi);
+      } catch (_) {}
+    });
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -106,41 +122,38 @@ class _ExamAppState extends State<ExamApp> {
       builder: (context, _) => MaterialApp(
         title: 'Экзамен',
         debugShowCheckedModeBanner: false,
-
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [
           Locale('ru', 'RU'),
           Locale('en', 'US'),
         ],
         locale: const Locale('ru', 'RU'),
-
         theme: _buildTheme(Brightness.light),
         darkTheme: _buildTheme(Brightness.dark),
         themeMode: ThemeController.mode.value,
-
         routes: {
           LessonsListScreen.routeName: (_) => const LessonsListScreen(),
           EnrollScreen.routeName: (_) => EnrollScreen(
-            enrollment: enrollmentService,
-          ),
+                enrollment: enrollmentService,
+              ),
+          AboutScreen.routeName: (_) => const AboutScreen(),
         },
-
         home: _isLoading
             ? const SplashScreen()
             : _needsFirstRun
-            ? const FirstRunScreen()
-            : ValueListenableBuilder<Student?>(
-          valueListenable: AppStorage.instance.currentUserNotifier,
-          builder: (context, user, _) {
-            if (user == null) {
-              return const AuthScreen();
-            }
-            if (user.isTeacher || user.isAdmin) {
-              return const TeacherHome();
-            }
-            return const StudentHome();
-          },
-        ),
+                ? const FirstRunScreen()
+                : ValueListenableBuilder<Student?>(
+                    valueListenable: AppStorage.instance.currentUserNotifier,
+                    builder: (context, user, _) {
+                      if (user == null) {
+                        return const AuthScreen();
+                      }
+                      if (user.isTeacher || user.isAdmin) {
+                        return const TeacherHome();
+                      }
+                      return const StudentHome();
+                    },
+                  ),
       ),
     );
   }
@@ -190,9 +203,8 @@ class _ExamAppState extends State<ExamApp> {
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(52),
           shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          textStyle:
-          const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -200,7 +212,7 @@ class _ExamAppState extends State<ExamApp> {
         fillColor: c.surfaceAlt,
         hintStyle: TextStyle(color: c.textTertiary),
         contentPadding:
-        const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
           borderSide: BorderSide(color: c.border),
@@ -232,7 +244,7 @@ class _ExamAppState extends State<ExamApp> {
         titleTextStyle: TextStyle(
             fontSize: 18, fontWeight: FontWeight.w700, color: c.textPrimary),
         contentTextStyle:
-        TextStyle(fontSize: 14, height: 1.4, color: c.textSecondary),
+            TextStyle(fontSize: 14, height: 1.4, color: c.textSecondary),
       ),
     );
   }
