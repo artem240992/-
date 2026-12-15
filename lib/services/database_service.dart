@@ -10,19 +10,34 @@ class DatabaseService {
 
   static Database? _db;
 
+  /// В тестах включается через test/flutter_test_config.dart,
+  /// чтобы каждый изолят работал со своей in-memory БД и не ловил
+  /// database is locked между параллельными тестовыми файлами.
+  static bool useInMemoryDatabase = false;
+
   Future<Database> get database async {
     if (_db != null) return _db!;
     _db = await _open();
     return _db!;
   }
 
+  Future<void> close() async {
+    await _db?.close();
+    _db = null;
+  }
+
   Future<Database> _open() async {
-    final dir = await getDatabasesPath();
-    final path = p.join(dir, 'exam_app.db');
+    final String path;
+    if (useInMemoryDatabase) {
+      path = inMemoryDatabasePath;
+    } else {
+      final dir = await getDatabasesPath();
+      path = p.join(dir, 'exam_app.db');
+    }
 
     return openDatabase(
       path,
-      version: 6, // ← подняли версию из-за миграции паролей
+      version: 6,
       onCreate: (db, version) async {
         await _createStudentsTable(db);
         await db.execute('''
@@ -60,12 +75,29 @@ class DatabaseService {
         }
         if (oldVersion < 6) {
           await _migratePasswordsToHashes(db);
-          await db.execute(
-              "ALTER TABLE results ADD COLUMN is_retake_allowed INTEGER DEFAULT 0");
-          await db.execute("ALTER TABLE results ADD COLUMN ticket_title TEXT");
+          await _safeAddColumn(
+            db,
+            'results',
+            'is_retake_allowed',
+            'INTEGER DEFAULT 0',
+          );
+          await _safeAddColumn(db, 'results', 'ticket_title', 'TEXT');
         }
       },
     );
+  }
+
+  Future<void> _safeAddColumn(
+      Database db,
+      String table,
+      String column,
+      String definition,
+      ) async {
+    final cols = await db.rawQuery('PRAGMA table_info($table)');
+    final has = cols.any((c) => c['name'] == column);
+    if (!has) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+    }
   }
 
   Future<void> _createStudentsTable(Database db) async {
@@ -115,16 +147,29 @@ class DatabaseService {
         'CREATE INDEX IF NOT EXISTS idx_attendance_lesson ON attendance_records (lesson_id)');
   }
 
-  /// Миграция со старой схемы: password (plaintext) → password_hash (PBKDF2).
+  // ==================== МИГРАЦИЯ ПАРОЛЕЙ ====================
+
+  static bool _isHex(String s) => s.codeUnits.every((c) =>
+  (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x46) ||
+      (c >= 0x61 && c <= 0x66));
+
+  static bool _isLegacyHash(String s) {
+    final parts = s.split(':');
+    if (parts.length != 2) return false;
+    return parts[0].length == 64 &&
+        parts[1].length == 64 &&
+        _isHex(parts[0]) &&
+        _isHex(parts[1]);
+  }
+
   Future<void> _migratePasswordsToHashes(Database db) async {
     final cols = await db.rawQuery('PRAGMA table_info(students)');
     final colNames = cols.map((c) => c['name'] as String).toList();
 
-    // Колонка password_hash
     if (!colNames.contains('password_hash')) {
       await db.execute('ALTER TABLE students ADD COLUMN password_hash TEXT');
     }
-    // enrolled, is_pro, allowed_groups, enroll_token_hash, enroll_expires_at
     if (!colNames.contains('enrolled')) {
       await db.execute(
           'ALTER TABLE students ADD COLUMN enrolled INTEGER DEFAULT 0');
@@ -145,7 +190,6 @@ class DatabaseService {
           'ALTER TABLE students ADD COLUMN enroll_expires_at TEXT');
     }
 
-    // Переносим plaintext-пароли в PBKDF2-хеши (только там, где они есть)
     if (colNames.contains('password')) {
       final rows = await db.query(
         'students',
@@ -153,10 +197,20 @@ class DatabaseService {
         where: "password IS NOT NULL AND password != ''",
       );
       for (final row in rows) {
-        final hash = PasswordHasher.hash(row['password'] as String);
+        final raw = row['password'] as String;
+        final String hash;
+        if (_isLegacyHash(raw)) {
+          hash = raw;
+        } else {
+          hash = PasswordHasher.hash(raw);
+        }
         await db.update(
           'students',
-          {'password_hash': hash, 'password': null},
+          {
+            'password_hash': hash,
+            'password': null,
+            'enrolled': 1,
+          },
           where: 'id = ?',
           whereArgs: [row['id']],
         );
@@ -164,6 +218,11 @@ class DatabaseService {
       await db.execute(
           'UPDATE students SET password = NULL WHERE password IS NOT NULL');
     }
+
+    await db.execute(
+      "UPDATE students SET enrolled = 1 "
+          "WHERE password_hash IS NOT NULL AND password_hash != '' AND enrolled = 0",
+    );
   }
 
   // ---------- STUDENTS ----------
@@ -172,28 +231,47 @@ class DatabaseService {
     final db = await database;
     final batch = db.batch();
     for (final s in students) {
-      batch.insert(
-        'students',
-        {
-          'id': s.id,
-          'name': s.name,
-          'group': s.group,
-          'login': s.login,
-          'role': s.role.code,
-          'is_pro': s.isPro ? 1 : 0,
-          'allowed_groups': s.allowedGroups.join(','),
-          'enrolled': s.enrolled ? 1 : 0,
-          'enroll_token_hash': s.enrollTokenHash,
-          'enroll_expires_at': s.enrollExpiresAt?.toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      batch.rawInsert('''
+        INSERT INTO students
+          (id, name, "group", login, role, is_pro, allowed_groups,
+           enrolled, enroll_token_hash, enroll_expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          "group" = CASE WHEN excluded."group" != '' THEN excluded."group" ELSE students."group" END,
+          login = CASE WHEN excluded.login != '' THEN excluded.login ELSE students.login END,
+          role = CASE WHEN excluded.role != '' THEN excluded.role ELSE students.role END,
+          is_pro = CASE WHEN excluded.is_pro = 1 THEN 1 ELSE students.is_pro END,
+          allowed_groups = CASE WHEN excluded.allowed_groups != '' THEN excluded.allowed_groups ELSE students.allowed_groups END,
+          enrolled = CASE
+            WHEN students.password_hash IS NOT NULL AND students.password_hash != '' THEN 1
+            WHEN excluded.enrolled = 1 THEN 1
+            ELSE students.enrolled
+          END,
+          enroll_token_hash = CASE
+            WHEN excluded.enroll_token_hash IS NOT NULL AND excluded.enroll_token_hash != '' THEN excluded.enroll_token_hash
+            ELSE students.enroll_token_hash
+          END,
+          enroll_expires_at = CASE
+            WHEN excluded.enroll_token_hash IS NOT NULL AND excluded.enroll_token_hash != '' THEN excluded.enroll_expires_at
+            ELSE students.enroll_expires_at
+          END
+      ''', [
+        s.id,
+        s.name,
+        s.group,
+        s.login,
+        s.role.code,
+        s.isPro ? 1 : 0,
+        s.allowedGroups.join(','),
+        s.enrolled ? 1 : 0,
+        s.enrollTokenHash,
+        s.enrollExpiresAt?.toIso8601String(),
+      ]);
     }
     await batch.commit(noResult: true);
   }
 
-  /// Вставка одного студента с PBKDF2-хешем пароля.
-  /// Используется `StudentRepository.createStudent()` при зачислении.
   Future<void> insertStudentRaw({
     required String id,
     required String fullName,
@@ -204,19 +282,34 @@ class DatabaseService {
     String role = 'student',
   }) async {
     final db = await database;
-    await db.insert(
-      'students',
-      {
-        'id': id,
-        'name': fullName,
-        'group': group ?? '',
-        'login': login ?? id,
-        'role': role,
-        'password_hash': passwordHash,
-        'enrolled': 1,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    final enrolled = passwordHash.isNotEmpty ? 1 : 0;
+    await db.rawInsert('''
+      INSERT INTO students
+        (id, name, "group", login, role, password_hash, enrolled)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        "group" = CASE WHEN excluded."group" != '' THEN excluded."group" ELSE students."group" END,
+        login = CASE WHEN excluded.login != '' THEN excluded.login ELSE students.login END,
+        role = CASE WHEN excluded.role != '' THEN excluded.role ELSE students.role END,
+        password_hash = CASE
+          WHEN excluded.password_hash IS NOT NULL AND excluded.password_hash != '' THEN excluded.password_hash
+          ELSE students.password_hash
+        END,
+        enrolled = CASE
+          WHEN excluded.enrolled = 1 THEN 1
+          WHEN students.password_hash IS NOT NULL AND students.password_hash != '' THEN 1
+          ELSE students.enrolled
+        END
+    ''', [
+      id,
+      fullName,
+      group ?? '',
+      login ?? id,
+      role,
+      passwordHash,
+      enrolled,
+    ]);
   }
 
   Future<String?> getPasswordHash(String studentId) async {
@@ -236,7 +329,7 @@ class DatabaseService {
     final db = await database;
     await db.update(
       'students',
-      {'password_hash': hash},
+      {'password_hash': hash, 'enrolled': 1},
       where: 'id = ?',
       whereArgs: [studentId],
     );
@@ -246,13 +339,15 @@ class DatabaseService {
     final db = await database;
     final rows = await db.query(
       'students',
-      columns: ['enrolled'],
+      columns: ['enrolled', 'password_hash'],
       where: 'id = ?',
       whereArgs: [studentId],
       limit: 1,
     );
     if (rows.isEmpty) return false;
-    return (rows.first['enrolled'] as int? ?? 0) == 1;
+    final enrolled = (rows.first['enrolled'] as int? ?? 0) == 1;
+    final hash = rows.first['password_hash'] as String?;
+    return enrolled || (hash != null && hash.isNotEmpty);
   }
 
   Future<List<Student>> loadStudents() async {
@@ -299,7 +394,7 @@ class DatabaseService {
     final db = await database;
     final rows = await db.query(
       'students',
-      where: 'login = ?',
+      where: 'login = ? COLLATE NOCASE',
       whereArgs: [login],
       limit: 1,
     );
@@ -311,7 +406,7 @@ class DatabaseService {
     final db = await database;
     final rows = await db.rawQuery(
       'SELECT DISTINCT "group" AS g FROM students '
-      'WHERE role = ? AND "group" <> "" ORDER BY g COLLATE NOCASE',
+          'WHERE role = ? AND "group" <> "" ORDER BY g COLLATE NOCASE',
       ['student'],
     );
     return rows.map((r) => r['g'] as String).toList();
@@ -319,17 +414,20 @@ class DatabaseService {
 
   Student _studentFromRow(Map<String, Object?> r) {
     final rawGroups = r['allowed_groups'] as String?;
+    final id = r['id'] as String;
+    final rawLogin = r['login'] as String?;
+    final login = (rawLogin != null && rawLogin.isNotEmpty) ? rawLogin : id;
     return Student(
-      id: r['id'] as String,
+      id: id,
       name: r['name'] as String,
       group: (r['group'] as String?) ?? '',
-      login: (r['login'] as String?) ?? '',
+      login: login,
       role: UserRoleX.fromCode(r['role'] as String?),
       isPro: (r['is_pro'] as int? ?? 0) == 1,
       allowedGroups: rawGroups
-              ?.split(',')
-              .where((s) => s.isNotEmpty)
-              .toList() ??
+          ?.split(',')
+          .where((s) => s.isNotEmpty)
+          .toList() ??
           const [],
       enrolled: (r['enrolled'] as int? ?? 0) == 1,
       enrollTokenHash: r['enroll_token_hash'] as String?,
@@ -348,7 +446,8 @@ class DatabaseService {
       {
         'id': t.id,
         'title': t.title,
-        'questions_json': jsonEncode(t.questions.map((q) => q.toJson()).toList()),
+        'questions_json':
+        jsonEncode(t.questions.map((q) => q.toJson()).toList()),
         'allowed_groups': jsonEncode(t.allowedGroups),
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -487,12 +586,12 @@ class DatabaseService {
 
       final records = recRows
           .map((r) => AttendanceRecord(
-                studentId: r['student_id'] as String,
-                studentName: r['student_name'] as String,
-                status: AttendanceStatus.fromCode(r['status'] as String?),
-                grade: r['grade'] as String?,
-                note: r['note'] as String?,
-              ))
+        studentId: r['student_id'] as String,
+        studentName: r['student_name'] as String,
+        status: AttendanceStatus.fromCode(r['status'] as String?),
+        grade: r['grade'] as String?,
+        note: r['note'] as String?,
+      ))
           .toList();
 
       result.add(Lesson(

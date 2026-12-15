@@ -3,12 +3,12 @@ import 'package:exam_app/core/security/password_hasher.dart';
 
 void main() {
   group('PasswordHasher.hash / verify', () {
-    test('хэш имеет формат pbkdf2-sha256$<iters>$<b64salt>$<b64hash>', () {
+    test('хэш имеет формат pbkdf2-sha256\$<iters>\$<b64salt>\$<b64hash>', () {
       final h = PasswordHasher.hash('mypassword');
       final parts = h.split(r'$');
 
       expect(parts.length, equals(4),
-          reason: 'формат должен быть pbkdf2-sha256$N$salt$hash');
+          reason: r'формат должен быть pbkdf2-sha256$N$salt$hash');
       expect(parts[0], equals('pbkdf2-sha256'));
       expect(int.tryParse(parts[1]), equals(100000),
           reason: 'число итераций должно быть 100000');
@@ -64,7 +64,6 @@ void main() {
     });
 
     test('verify на пустом пароле с валидным хэшем — false', () {
-      // Хешируем непустой пароль, проверяем, что пустой не подходит.
       final h = PasswordHasher.hash('nonempty');
       expect(PasswordHasher.verify('', h), isFalse);
     });

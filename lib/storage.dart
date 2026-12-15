@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -38,24 +40,24 @@ class AccessCode {
   bool get isExpired => expiresAt != null && DateTime.now().isAfter(expiresAt!);
 
   Map<String, dynamic> toJson() => {
-        'code': code,
-        'createdAt': createdAt.toIso8601String(),
-        'expiresAt': expiresAt?.toIso8601String(),
-        'allowedUrl': allowedUrl,
-        'revoked': revoked,
-      };
+    'code': code,
+    'createdAt': createdAt.toIso8601String(),
+    'expiresAt': expiresAt?.toIso8601String(),
+    'allowedUrl': allowedUrl,
+    'revoked': revoked,
+  };
 
   factory AccessCode.fromJson(Map<String, dynamic> j) => AccessCode(
-        code: (j['code'] ?? '').toString(),
-        createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
-        expiresAt: j['expiresAt'] == null
-            ? null
-            : DateTime.tryParse('${j['expiresAt']}'),
-        allowedUrl: (j['allowedUrl'] ?? '').toString().isEmpty
-            ? null
-            : (j['allowedUrl'] as String),
-        revoked: j['revoked'] == true,
-      );
+    code: (j['code'] ?? '').toString(),
+    createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
+    expiresAt: j['expiresAt'] == null
+        ? null
+        : DateTime.tryParse('${j['expiresAt']}'),
+    allowedUrl: (j['allowedUrl'] ?? '').toString().isEmpty
+        ? null
+        : (j['allowedUrl'] as String),
+    revoked: j['revoked'] == true,
+  );
 }
 
 class TeacherCode {
@@ -72,18 +74,18 @@ class TeacherCode {
   });
 
   Map<String, dynamic> toJson() => {
-        'code': code,
-        'used': used,
-        'usedBy': usedBy,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'code': code,
+    'used': used,
+    'usedBy': usedBy,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory TeacherCode.fromJson(Map<String, dynamic> j) => TeacherCode(
-        code: (j['code'] ?? '').toString(),
-        used: j['used'] == true,
-        usedBy: (j['usedBy'] ?? '').toString(),
-        createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
-      );
+    code: (j['code'] ?? '').toString(),
+    used: j['used'] == true,
+    usedBy: (j['usedBy'] ?? '').toString(),
+    createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
+  );
 }
 
 // ============================================================================
@@ -102,17 +104,17 @@ class AppStorage extends ChangeNotifier {
 
   final List<AccessCode> _accessCodes = [];
 
-  /// Локальный кэш для быстрого доступа к данным.
-  /// Источник правды — `DatabaseService` (SQLite).
-  late AppDatabase db;
+  AppDatabase db = AppDatabase(
+    students: <Student>[],
+    tickets: <Ticket>[],
+    results: <ExamResult>[],
+  );
 
   Student? currentUser;
   final ValueNotifier<Student?> currentUserNotifier = ValueNotifier(null);
   SharedPreferences? _prefs;
   final List<TeacherCode> _teacherCodes = [];
   List<String> lastImportSkipped = [];
-
-  // ==================== КЭШИ ДЛЯ ОПТИМИЗАЦИИ ====================
 
   Map<String, Student>? _studentMapCache;
   Map<String, List<ExamResult>>? _resultsByStudentCache;
@@ -127,9 +129,46 @@ class AppStorage extends ChangeNotifier {
     _sortedResultsCache = null;
   }
 
-  /// Прямой доступ к SQLite — для операций, которых нет в DatabaseService
-  /// (удаление результатов по student_id / ticket_id и т.п.).
   Future<dynamic> get _rawDb async => DatabaseService.instance.database;
+
+  // ==================== СТАРЫЕ ХЭШИ ====================
+
+  static bool _isLegacyHash(String stored) {
+    final parts = stored.split(':');
+    if (parts.length != 2) return false;
+    return parts[0].length == 64 &&
+        parts[1].length == 64 &&
+        _isHex(parts[0]) &&
+        _isHex(parts[1]);
+  }
+
+  static bool _isHex(String s) => s.codeUnits.every((c) =>
+  (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x46) ||
+      (c >= 0x61 && c <= 0x66));
+
+  static bool _verifyLegacyHash(String password, String stored) {
+    final parts = stored.split(':');
+    if (parts.length != 2) return false;
+
+    var bytes = Uint8List.fromList(utf8.encode('${parts[0]}:$password'));
+    for (var i = 0; i < 10000; i++) {
+      bytes = Uint8List.fromList(crypto.sha256.convert(bytes).bytes);
+    }
+    final derived =
+    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+    if (derived.length != parts[1].length) return false;
+    var diff = 0;
+    for (var i = 0; i < derived.length; i++) {
+      diff |= derived.codeUnitAt(i) ^ parts[1].codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  // ============================================================================
+  // ДОСТУП К ДАННЫМ
+  // ============================================================================
 
   Student? studentById(String id) {
     _studentMapCache ??= {for (final s in db.students) s.id: s};
@@ -167,8 +206,6 @@ class AppStorage extends ChangeNotifier {
     }();
     return _bestResultsCache![studentId] ?? const {};
   }
-
-  // -------- Студенты, видимые преподавателю --------
 
   List<Student> visibleStudentsForTeacher(Student teacher) {
     final base = db.students.where((s) => s.isStudent);
@@ -216,8 +253,6 @@ class AppStorage extends ChangeNotifier {
     _invalidateStudentCache();
     _invalidateResultCaches();
 
-    // Сбрасываем текущего пользователя — чтобы после load() не осталось
-    // значения от прошлого вызова (важно в тестах).
     currentUser = null;
     currentUserNotifier.value = null;
 
@@ -228,14 +263,21 @@ class AppStorage extends ChangeNotifier {
     final tickets = await dbService.loadTickets();
     final results = await dbService.loadResults();
 
-    // ВАЖНО: используем изменяемые списки, а не const [].
-    // Иначе первый же .add() (в register, addStudent, import) упадёт
-    // с UnsupportedError.
     db = AppDatabase(
       students: List<Student>.from(students),
       tickets: List<Ticket>.from(tickets),
       results: List<ExamResult>.from(results),
     );
+
+    for (var i = 0; i < db.students.length; i++) {
+      final s = db.students[i];
+      if (!s.enrolled) {
+        final h = await dbService.getPasswordHash(s.id);
+        if (h != null && h.isNotEmpty) {
+          db.students[i] = s.copyWith(enrolled: true);
+        }
+      }
+    }
 
     await _migrateFromPrefsIfNeeded();
 
@@ -249,9 +291,6 @@ class AppStorage extends ChangeNotifier {
     await _loadAccessCodes();
   }
 
-  /// Переносит данные из старого JSON в SharedPreferences (если они есть)
-  /// в SQLite. Plaintext-пароли хешируются PBKDF2, старые самодельные
-  /// хэши `hex:hex` теряются (студент должен перезачислиться).
   Future<void> _migrateFromPrefsIfNeeded() async {
     final raw = _prefs?.getString(_legacyDbKey);
     if (raw == null) return;
@@ -259,7 +298,6 @@ class AppStorage extends ChangeNotifier {
     try {
       final parsed = jsonDecode(raw) as Map<String, dynamic>;
 
-      // ---- СТУДЕНТЫ ----
       final rawStudents = (parsed['students'] as List?) ?? const [];
       for (final s in rawStudents) {
         if (s is! Map) continue;
@@ -267,11 +305,6 @@ class AppStorage extends ChangeNotifier {
         final id = (m['id'] ?? '').toString();
         if (id.isEmpty) continue;
 
-        // Уже есть в SQLite — пропускаем.
-        final existing = await DatabaseService.instance.findById(id);
-        if (existing != null) continue;
-
-        // Достаём legacy-пароль, если он был.
         String? legacyPwd;
         final pwd = m['password'];
         if (pwd is String && pwd.isNotEmpty) {
@@ -280,19 +313,27 @@ class AppStorage extends ChangeNotifier {
 
         final student = Student.fromJson(m);
 
-        // Старый самодельный хэш (64hex:64hex) проверить нельзя —
-        // PBKDF2 его не поймёт. Вставляем без пароля: студент
-        // зачислится по токену.
-        final bool oldHashed = legacyPwd != null &&
-            legacyPwd.split(':').length == 2 &&
-            legacyPwd.split(':')[0].length == 64 &&
-            legacyPwd.split(':')[1].length == 64;
-
-        final String hash;
-        if (legacyPwd != null && !oldHashed) {
-          hash = PasswordHasher.hash(legacyPwd);
-        } else {
+        String hash;
+        if (legacyPwd == null || legacyPwd.isEmpty) {
           hash = '';
+        } else if (_isLegacyHash(legacyPwd)) {
+          hash = legacyPwd;
+        } else {
+          hash = PasswordHasher.hash(legacyPwd);
+        }
+
+        final existing = await DatabaseService.instance.findById(id);
+        if (existing != null) {
+          if (!db.students.any((e) => e.id == id)) {
+            db.students.add(existing.copyWith(enrolled: true));
+          }
+          final currentHash =
+          await DatabaseService.instance.getPasswordHash(id);
+          if ((currentHash == null || currentHash.isEmpty) &&
+              hash.isNotEmpty) {
+            await DatabaseService.instance.updatePasswordHash(id, hash);
+          }
+          continue;
         }
 
         await DatabaseService.instance.insertStudentRaw(
@@ -304,12 +345,9 @@ class AppStorage extends ChangeNotifier {
           role: student.role.code,
         );
 
-        db.students.add(student.copyWith(
-          enrolled: hash.isNotEmpty,
-        ));
+        db.students.add(student.copyWith(enrolled: hash.isNotEmpty));
       }
 
-      // ---- БИЛЕТЫ ----
       final rawTickets = (parsed['tickets'] as List?) ?? const [];
       for (final t in rawTickets) {
         if (t is! Map) continue;
@@ -322,7 +360,6 @@ class AppStorage extends ChangeNotifier {
         } catch (_) {}
       }
 
-      // ---- РЕЗУЛЬТАТЫ ----
       final rawResults = (parsed['results'] as List?) ?? const [];
       for (final r in rawResults) {
         if (r is! Map) continue;
@@ -362,8 +399,25 @@ class AppStorage extends ChangeNotifier {
       return 'Пользователь ещё не зачислен. '
           'Используйте «Зачислиться по токену».';
     }
-    if (!PasswordHasher.verify(password, hash)) {
-      return 'Неверный логин или пароль';
+
+    bool ok = false;
+    bool needsUpgrade = false;
+
+    if (hash.startsWith('pbkdf2-sha256\$')) {
+      ok = PasswordHasher.verify(password, hash);
+    } else if (_isLegacyHash(hash)) {
+      ok = _verifyLegacyHash(password, hash);
+      needsUpgrade = ok;
+    } else {
+      ok = (hash == password);
+      needsUpgrade = ok;
+    }
+
+    if (!ok) return 'Неверный логин или пароль';
+
+    if (needsUpgrade) {
+      final newHash = PasswordHasher.hash(password);
+      await dbService.updatePasswordHash(s.id, newHash);
     }
 
     currentUser = s;
@@ -385,9 +439,20 @@ class AppStorage extends ChangeNotifier {
 
     final dbService = DatabaseService.instance;
     final hash = await dbService.getPasswordHash(user.id);
-    if (hash == null || !PasswordHasher.verify(currentPassword, hash)) {
+    if (hash == null || hash.isEmpty) {
       return 'Текущий пароль неверный';
     }
+
+    bool ok = false;
+    if (hash.startsWith('pbkdf2-sha256\$')) {
+      ok = PasswordHasher.verify(currentPassword, hash);
+    } else if (_isLegacyHash(hash)) {
+      ok = _verifyLegacyHash(currentPassword, hash);
+    } else {
+      ok = (hash == currentPassword);
+    }
+
+    if (!ok) return 'Текущий пароль неверный';
 
     final newHash = PasswordHasher.hash(newPassword);
     await dbService.updatePasswordHash(user.id, newHash);
@@ -475,6 +540,130 @@ class AppStorage extends ChangeNotifier {
     return true;
   }
 
+  /// Только для debug/profile: создаёт или чинит admin/admin.
+  /// В release НЕ вызывается.
+  Future<void> seedTestAdmin({
+    String login = 'admin',
+    String password = 'admin',
+  }) async {
+    final dbService = DatabaseService.instance;
+    final existing = await dbService.findByLogin(login);
+
+    if (existing == null) {
+      final id = 'admin_${DateTime.now().microsecondsSinceEpoch}';
+      final hash = PasswordHasher.hash(password);
+      await dbService.insertStudentRaw(
+        id: id,
+        fullName: 'Администратор (тест)',
+        passwordHash: hash,
+        group: '',
+        login: login,
+        role: 'admin',
+      );
+
+      final admin = Student(
+        id: id,
+        login: login,
+        name: 'Администратор (тест)',
+        group: '',
+        role: UserRole.admin,
+        enrolled: true,
+      );
+      db.students.add(admin);
+      _invalidateStudentCache();
+      notifyListeners();
+      return;
+    }
+
+    final currentHash = await dbService.getPasswordHash(existing.id);
+    bool hashMatches = false;
+    if (currentHash != null && currentHash.isNotEmpty) {
+      if (currentHash.startsWith('pbkdf2-sha256\$')) {
+        hashMatches = PasswordHasher.verify(password, currentHash);
+      } else if (_isLegacyHash(currentHash)) {
+        hashMatches = _verifyLegacyHash(password, currentHash);
+      } else {
+        hashMatches = currentHash == password;
+      }
+    }
+
+    final needsRepair = !hashMatches ||
+        existing.role != UserRole.admin ||
+        !existing.enrolled;
+
+    if (needsRepair) {
+      final hash = PasswordHasher.hash(password);
+      await dbService.updatePasswordHash(existing.id, hash);
+
+      final repaired = existing.copyWith(
+        role: UserRole.admin,
+        enrolled: true,
+      );
+      await dbService.upsertStudents([repaired]);
+
+      final idx = db.students.indexWhere((s) => s.id == existing.id);
+      if (idx != -1) {
+        db.students[idx] = repaired;
+      } else {
+        db.students.add(repaired);
+      }
+      _invalidateStudentCache();
+      notifyListeners();
+    }
+  }
+
+  /// Есть ли в БД хотя бы один пользователь (любой роли).
+  /// Используется в release для решения: показать FirstRunScreen или AuthScreen.
+  Future<bool> hasAnyUsers() async {
+    final dbService = DatabaseService.instance;
+    final students = await dbService.loadStudents();
+    return students.isNotEmpty;
+  }
+
+  /// Создаёт администратора с заданными логином/паролем.
+  /// Вызывается с FirstRunScreen в release при пустой БД.
+  Future<String?> createAdmin({
+    required String login,
+    required String password,
+  }) async {
+    final l = login.trim();
+    if (l.length < 3) return 'Логин слишком короткий (минимум 3 символа)';
+    if (password.length < 8) {
+      return 'Пароль должен быть не короче 8 символов';
+    }
+
+    final dbService = DatabaseService.instance;
+    final existing = await dbService.findByLogin(l);
+    if (existing != null) {
+      return 'Пользователь с таким логином уже существует';
+    }
+
+    final id = 'admin_${DateTime.now().microsecondsSinceEpoch}';
+    final hash = PasswordHasher.hash(password);
+
+    await dbService.insertStudentRaw(
+      id: id,
+      fullName: 'Администратор',
+      passwordHash: hash,
+      group: '',
+      login: l,
+      role: 'admin',
+    );
+
+    final admin = Student(
+      id: id,
+      login: l,
+      name: 'Администратор',
+      group: '',
+      role: UserRole.admin,
+      enrolled: true,
+    );
+    db.students.add(admin);
+    _invalidateStudentCache();
+    notifyListeners();
+    return null;
+  }
+
   Future<void> logout() async {
     currentUser = null;
     currentUserNotifier.value = null;
@@ -487,7 +676,6 @@ class AppStorage extends ChangeNotifier {
   // ============================================================================
 
   Future<void> addResult(ExamResult r) async {
-    // Если такой id уже есть в памяти — заменяем, чтобы не было дубликата.
     final idx = db.results.indexWhere((e) => e.id == r.id);
     if (idx != -1) {
       db.results[idx] = r;
@@ -727,7 +915,7 @@ class AppStorage extends ChangeNotifier {
   bool isAccessCodeValid(String input, String url) {
     final c = input.trim().toUpperCase();
     return _accessCodes.any((a) =>
-        a.code == c && !a.revoked && !a.isExpired && a.isValidForUrl(url));
+    a.code == c && !a.revoked && !a.isExpired && a.isValidForUrl(url));
   }
 
   Future<void> revokeAccessCode(String code) async {
@@ -866,7 +1054,6 @@ class AppStorage extends ChangeNotifier {
         }
         final map = Map<String, dynamic>.from(item);
 
-        // --- Новый формат: id + enroll_token_hash ---
         final enrollHash = map['enroll_token_hash'] as String?;
         if (enrollHash != null && enrollHash.isNotEmpty) {
           final id = (map['id'] as String?) ??
@@ -882,15 +1069,14 @@ class AppStorage extends ChangeNotifier {
             id: id,
             login: (map['login'] as String?) ?? id,
             name:
-                (map['full_name'] as String?) ?? (map['name'] as String?) ?? '',
+            (map['full_name'] as String?) ?? (map['name'] as String?) ?? '',
             group: (map['group'] as String?) ?? '',
             role: UserRole.student,
             enrollTokenHash: enrollHash,
             enrollExpiresAt:
-                expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
+            expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
           );
           await DatabaseService.instance.upsertStudents([student]);
-          // Защита от дубликата в памяти: если уже есть с таким id — заменить.
           final memIdx = db.students.indexWhere((e) => e.id == student.id);
           if (memIdx == -1) {
             db.students.add(student);
@@ -901,7 +1087,6 @@ class AppStorage extends ChangeNotifier {
           continue;
         }
 
-        // --- Старый формат: login + password ---
         final err = JsonValidator.validateStudentJson(map);
         if (err != null) {
           lastImportSkipped
@@ -957,7 +1142,7 @@ class AppStorage extends ChangeNotifier {
     var changed = false;
     for (final s in incoming) {
       final idx = db.students.indexWhere((e) =>
-          e.id == s.id ||
+      e.id == s.id ||
           (s.login.isNotEmpty &&
               e.login.toLowerCase() == s.login.toLowerCase()));
       if (idx == -1) {
@@ -966,15 +1151,13 @@ class AppStorage extends ChangeNotifier {
         changed = true;
       } else {
         final local = db.students[idx];
-        // Сохраняем локальные флаги enrolled / isPro и локальный токен,
-        // если новый пустой (1С иногда не перевыгружает токен повторно).
         final merged = s.copyWith(
           enrolled: local.enrolled,
           isPro: local.isPro,
           enrollTokenHash:
-              (s.enrollTokenHash == null || s.enrollTokenHash!.isEmpty)
-                  ? local.enrollTokenHash
-                  : s.enrollTokenHash,
+          (s.enrollTokenHash == null || s.enrollTokenHash!.isEmpty)
+              ? local.enrollTokenHash
+              : s.enrollTokenHash,
           enrollExpiresAt: s.enrollExpiresAt ?? local.enrollExpiresAt,
         );
         db.students[idx] = merged;
@@ -1035,16 +1218,14 @@ class AppStorage extends ChangeNotifier {
       return r;
     }).toList();
 
-    // Определяем, изменилось ли что-то — правильно, по множеству id.
     final oldIds = db.results.map((r) => r.id).toSet();
     final newIds = newDbResults.map((r) => r.id).toSet();
     var changed = oldIds.length != newIds.length || !oldIds.containsAll(newIds);
 
     if (!changed) {
-      // Проверяем флаги isRetakeAllowed.
       for (final newR in newDbResults) {
         final oldR = db.results.firstWhere(
-          (e) => e.id == newR.id,
+              (e) => e.id == newR.id,
           orElse: () => newR,
         );
         if (oldR.isRetakeAllowed != newR.isRetakeAllowed) {
@@ -1064,7 +1245,6 @@ class AppStorage extends ChangeNotifier {
       }
     }
 
-    // Результаты, которые были в памяти, но не попали в new — удаляем из SQLite.
     final newIdSet = newDbResults.map((r) => r.id).toSet();
     final raw = await _rawDb;
     for (final old in db.results) {
@@ -1100,7 +1280,6 @@ class AppStorage extends ChangeNotifier {
     await raw.delete('students', where: 'id = ?', whereArgs: [id]);
     await raw.delete('results', where: 'student_id = ?', whereArgs: [id]);
 
-    // Если удаляем текущего пользователя — разлогиниваем.
     if (currentUser?.id == id) {
       currentUser = null;
       currentUserNotifier.value = null;

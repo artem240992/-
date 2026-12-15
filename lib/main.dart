@@ -1,12 +1,16 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalMaterialLocalizations;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kProfileMode, kReleaseMode;
 
 import 'models.dart';
 import 'screens/auth_screen.dart';
 import 'screens/enroll_screen.dart';
+import 'screens/first_run_screen.dart';
 import 'screens/lessons_list_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/student_home.dart';
@@ -39,17 +43,11 @@ Future<void> main() async {
   await db.database; // прогрев + миграция при необходимости
   studentRepository = StudentRepository(db);
 
-  // Токен: сначала из --dart-define, затем из TokenStorage.
-  final envToken = const String.fromEnvironment('YANDEX_OAUTH');
-  String? savedToken;
-  try {
-    savedToken = await TokenStorage.read();
-  } catch (_) {
-    // secure storage может быть недоступен — не критично
-  }
-
+  // Токен OAuth берётся ТОЛЬКО из flutter_secure_storage (TokenStorage).
+  // В бинарник токен не зашивается. Если токена нет — EnrollScreen
+  // покажет «Токен Яндекс.Диска не настроен. Подключите папку через QR».
   yandexDiskApi = YandexDiskApi(
-    accessToken: (envToken.isNotEmpty ? envToken : savedToken) ?? '',
+    tokenProvider: () => TokenStorage.read(),
   );
 
   enrollmentService = EnrollmentService(
@@ -72,6 +70,7 @@ class ExamApp extends StatefulWidget {
 
 class _ExamAppState extends State<ExamApp> {
   bool _isLoading = true;
+  bool _needsFirstRun = false;
 
   @override
   void initState() {
@@ -81,6 +80,19 @@ class _ExamAppState extends State<ExamApp> {
 
   Future<void> _init() async {
     await AppStorage.instance.load();
+
+    // Debug / Profile: создаём или чиним admin/admin (для отладки).
+    if (kDebugMode || kProfileMode) {
+      await AppStorage.instance.seedTestAdmin();
+    }
+
+    // Release: если в БД нет ни одного пользователя — показываем экран
+    // создания первого администратора с паролем, который вводит пользователь.
+    // Никаких дефолтных паролей в release.
+    if (kReleaseMode) {
+      final hasUsers = await AppStorage.instance.hasAnyUsers();
+      _needsFirstRun = !hasUsers;
+    }
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -95,13 +107,7 @@ class _ExamAppState extends State<ExamApp> {
         title: 'Экзамен',
         debugShowCheckedModeBanner: false,
 
-        // ВАЖНО: без этих делегатов TextField падает с
-        // "No MaterialLocalizations found".
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [
           Locale('ru', 'RU'),
           Locale('en', 'US'),
@@ -119,22 +125,21 @@ class _ExamAppState extends State<ExamApp> {
           ),
         },
 
-        home: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 600),
-          child: _isLoading
-              ? const SplashScreen()
-              : ValueListenableBuilder<Student?>(
-            valueListenable: AppStorage.instance.currentUserNotifier,
-            builder: (context, user, _) {
-              if (user == null) {
-                return const AuthScreen();
-              }
-              if (user.isTeacher || user.isAdmin) {
-                return const TeacherHome();
-              }
-              return const StudentHome();
-            },
-          ),
+        home: _isLoading
+            ? const SplashScreen()
+            : _needsFirstRun
+            ? const FirstRunScreen()
+            : ValueListenableBuilder<Student?>(
+          valueListenable: AppStorage.instance.currentUserNotifier,
+          builder: (context, user, _) {
+            if (user == null) {
+              return const AuthScreen();
+            }
+            if (user.isTeacher || user.isAdmin) {
+              return const TeacherHome();
+            }
+            return const StudentHome();
+          },
         ),
       ),
     );

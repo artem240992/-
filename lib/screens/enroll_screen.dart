@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../services/enroll_rate_limiter.dart';
 import '../services/enrollment_service.dart';
 import '../services/yandex_disk_api.dart';
 
@@ -16,8 +18,23 @@ class _EnrollScreenState extends State<EnrollScreen> {
   final _tokenCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
   final _pwd2Ctrl = TextEditingController();
+  final _limiter = EnrollRateLimiter();
+
   bool _busy = false;
+  bool _lockedOut = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshLock();
+  }
+
+  Future<void> _refreshLock() async {
+    final allowed = await _limiter.isAllowed();
+    if (!mounted) return;
+    setState(() => _lockedOut = !allowed);
+  }
 
   Future<void> _submit() async {
     final token = _tokenCtrl.text.trim();
@@ -49,26 +66,50 @@ class _EnrollScreenState extends State<EnrollScreen> {
         password: _pwdCtrl.text,
       );
       if (!mounted) return;
-      Navigator.pushReplacementNamed(context, '/login');
+      // Возвращаемся на AuthScreen (заменяем текущий экран).
+      Navigator.of(context).pop(true);
     } on EnrollError catch (e) {
+      if (!mounted) return;
+      String message;
+      switch (e) {
+        case EnrollError.invalidToken:
+          message =
+          'Токен не найден. Проверьте, что 1С выгрузила students.json.';
+          break;
+        case EnrollError.expired:
+          message = 'Срок действия токена истёк. Обратитесь к преподавателю.';
+          break;
+        case EnrollError.alreadyEnrolled:
+          message = 'Вы уже зарегистрированы. Войдите с паролем.';
+          break;
+        case EnrollError.revoked:
+          message = 'Токен отозван преподавателем. Запросите новый.';
+          break;
+        case EnrollError.rateLimited:
+          final left = await _limiter.remainingLock();
+          final mins = left?.inMinutes ?? 0;
+          final secs = left?.inSeconds.remainder(60) ?? 0;
+          message = 'Слишком много попыток. '
+              'Повторите через $mins мин $secs с.';
+          break;
+        case EnrollError.network:
+          message = 'Нет связи с Яндекс.Диском.';
+          break;
+      }
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = switch (e) {
-          EnrollError.invalidToken =>
-            'Токен не найден. Проверьте, что 1С выгрузила students.json.',
-          EnrollError.expired =>
-            'Срок действия токена истёк. Обратитесь к преподавателю.',
-          EnrollError.alreadyEnrolled =>
-            'Вы уже зарегистрированы. Войдите с паролем.',
-          EnrollError.network => 'Нет связи с Яндекс.Диском.',
-        };
+        _error = message;
       });
+      _refreshLock();
     } on YandexDiskException catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'Ошибка Яндекс.Диска: ${e.message} (${e.status ?? "—"})';
+        _error = e.message.contains('OAuth token')
+            ? 'Токен Яндекс.Диска не настроен. '
+            'Подключите папку через QR в настройках.'
+            : 'Ошибка Яндекс.Диска: ${e.message} (${e.status ?? "—"})';
       });
     } catch (e) {
       if (!mounted) return;
@@ -98,7 +139,7 @@ class _EnrollScreenState extends State<EnrollScreen> {
           children: [
             const Text(
               'Введите токен, который выдал преподаватель. '
-              'Он одноразовый и действует 7 дней.',
+                  'Он одноразовый и действует 7 дней.',
               style: TextStyle(fontSize: 14, height: 1.4),
             ),
             const SizedBox(height: 24),
@@ -132,19 +173,21 @@ class _EnrollScreenState extends State<EnrollScreen> {
             ],
             const SizedBox(height: 24),
             FilledButton(
-              onPressed: _busy ? null : _submit,
+              onPressed: _busy || _lockedOut ? null : _submit,
               child: _busy
                   ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Зачислиться'),
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(_lockedOut
+                  ? 'Попробуйте позже'
+                  : 'Зачислиться'),
             ),
             const SizedBox(height: 12),
             TextButton(
               onPressed: _busy
                   ? null
-                  : () => Navigator.pushReplacementNamed(context, '/login'),
+                  : () => Navigator.of(context).pop(false),
               child: const Text('Уже зачислен — войти'),
             ),
           ],

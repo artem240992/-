@@ -16,14 +16,21 @@ class WhatsNewDialog {
     (
     version: kAppVersion,
     date: kReleaseDate,
-        changes: [
-      // ==================== НОВОЕ: ЗАЩИЩЁННОЕ ЗАЧИСЛЕНИЕ ====================
+    changes: [
+      // ==================== БЕЗОПАСНОСТЬ ЗАЧИСЛЕНИЯ ====================
       '🔐 ЗАЧИСЛЕНИЕ ПО ТОКЕНУ:',
       'Студенты больше не вводят пароль из 1С — преподаватель выдаёт одноразовый токен',
       'Токен действует 7 дней и сгорает после успешного зачисления',
       'Пароль задаётся самим студентом при первом входе и хранится только в виде хеша (PBKDF2)',
       'Даже при утечке базы приложения пароли восстановить невозможно',
       'Кнопка «Зачислиться по токену» на экране входа',
+
+      '🛡️ ЗАЩИТА И БЕЗОПАСНОСТЬ:',
+      'В release-сборке при первом запуске создаётся администратор с паролем, который вводит пользователь (без дефолтного admin/admin)',
+      'OAuth-токен Яндекс.Диска хранится только в защищённом хранилище (flutter_secure_storage) и не вшивается в приложение',
+      'Защита от подбора токена: 5 неудачных попыток за минуту — блокировка на 5 минут',
+      'Отзыв токенов зачисления: преподаватель может отозвать токен группы в 1С; студент увидит «Токен отозван»',
+      'Удалены демо-учётные записи с паролями в открытом виде',
 
       // ==================== СИНХРОНИЗАЦИЯ И ПОИСК ====================
       '🔄 СИНХРОНИЗАЦИЯ И ПОИСК:',
@@ -68,10 +75,18 @@ class WhatsNewDialog {
       'Окно «Что нового» — мы будем сообщать здесь о главных изменениях после каждого обновления',
       'Коды доступа к папке на Диске: выдача со сроком действия или бессрочные',
       'Отзыв кода распространяется на все устройства после синхронизации',
-      'Удалены демо-учётные записи с паролями в открытом виде',
     ],
     ),
   ];
+
+  static bool _isHeader(String line) =>
+      line.startsWith('📅') ||
+          line.startsWith('🔒') ||
+          line.startsWith('🎲') ||
+          line.startsWith('👥') ||
+          line.startsWith('🔄') ||
+          line.startsWith('🔐') ||
+          line.startsWith('🛡️');
 
   /// Показать диалог вручную (из настроек).
   static Future<void> show(BuildContext context) {
@@ -104,19 +119,14 @@ class WhatsNewDialog {
                   Padding(
                     padding: const EdgeInsets.only(left: 12, bottom: 6),
                     child: Text(
-                      // Если строка начинается с эмодзи-заголовка, выводим её без маркера
-                      ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲') || ch.startsWith('👥') || ch.startsWith('🔄')
-                          ? ch
-                          : '• $ch',
+                      _isHeader(ch) ? ch : '• $ch',
                       style: TextStyle(
                         fontSize: 13,
                         height: 1.4,
-                        // Делаем заголовки жирными
-                        fontWeight: ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲') || ch.startsWith('👥') || ch.startsWith('🔄')
+                        fontWeight: _isHeader(ch)
                             ? FontWeight.bold
                             : FontWeight.normal,
-                        // Заголовки красим в основной цвет, а списки — во вторичный
-                        color: ch.startsWith('📅') || ch.startsWith('🔒') || ch.startsWith('🎲') || ch.startsWith('👥') || ch.startsWith('🔄')
+                        color: _isHeader(ch)
                             ? c.textPrimary
                             : c.textSecondary,
                       ),
@@ -136,9 +146,7 @@ class WhatsNewDialog {
     );
   }
 
-  /// Показ при первом запуске новой версии. Отмечает версию как
-  /// показанную ДО открытия диалога: если пользователь закроет
-  /// приложение, не прочитав, диалог не всплывёт повторно.
+  /// Показ при первом запуске новой версии.
   static Future<void> showIfNeeded(BuildContext context) async {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(_prefsKey) == kAppVersion) return;
