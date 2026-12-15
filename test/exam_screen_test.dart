@@ -3,9 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:exam_app/models.dart';
+import 'package:exam_app/services/database_service.dart';
 import 'package:exam_app/storage.dart';
-// Путь поправьте под свою структуру: exam_screen.dart лежит на уровень
-// ниже lib (рядом с settings_screen.dart).
 import 'package:exam_app/screens/exam_screen.dart';
 
 void main() {
@@ -13,21 +12,36 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+
+    // Очищаем SQLite перед каждым тестом, чтобы register не падал
+    // из-за уже существующего логина 'tester'.
+    final db = await DatabaseService.instance.database;
+    await db.delete('students');
+    await db.delete('tickets');
+    await db.delete('results');
+    await db.delete('lessons');
+    await db.delete('attendance_records');
+
     final storage = AppStorage.instance;
+    storage.currentUser = null;
+    storage.currentUserNotifier.value = null;
+    storage.db.students.clear();
+    storage.db.tickets.clear();
+    storage.db.results.clear();
+
     await storage.load();
-    await storage.register(
+
+    final err = await storage.register(
       name: 'Тест Тестов',
       group: 'ИС-21',
       login: 'tester',
       password: 'pass1234',
     );
+    expect(err, isNull, reason: 'регистрация тестового студента не удалась');
   });
 
   ExamResult? result;
 
-  /// Рисует стартовый экран с кнопкой, которая открывает экзамен
-  /// и сохраняет возвращённый результат. Контекст захватываем Builder'ом —
-  /// у функции самого теста своего контекста нет.
   Future<void> pumpHome(WidgetTester tester, Ticket ticket) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -51,12 +65,10 @@ void main() {
   Future<void> openExam(WidgetTester tester) async {
     result = null;
     await tester.tap(find.text('СТАРТ'));
-    await tester.pump(); // строится экран экзамена
-    await tester.pump(const Duration(milliseconds: 400)); // анимация перехода
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
   }
 
-  /// Порядок вариантов на экране: по вертикальной позиции текстов.
-  /// Позволяет сравнить порядок между попытками.
   List<String> visibleOrder(WidgetTester tester, List<String> opts) {
     final pairs = <MapEntry<double, String>>[];
     for (final o in opts) {
@@ -70,39 +82,37 @@ void main() {
   }
 
   Ticket oneQuestionTicket() => const Ticket(
-        id: 't1',
-        title: 'Тестовый билет',
-        questions: [
-          Question(
-              text: 'Сколько будет 2+2?',
-              options: ['три', 'четыре', 'пять'],
-              correct: 1),
-        ],
-      );
+    id: 't1',
+    title: 'Тестовый билет',
+    questions: [
+      Question(
+          text: 'Сколько будет 2+2?',
+          options: ['три', 'четыре', 'пять'],
+          correct: 1),
+    ],
+  );
 
   group('Экзамен', () {
     testWidgets('верный ответ засчитывается независимо от перемешивания',
-        (tester) async {
-      final t = oneQuestionTicket();
-      await pumpHome(tester, t);
-      await openExam(tester);
+            (tester) async {
+          final t = oneQuestionTicket();
+          await pumpHome(tester, t);
+          await openExam(tester);
 
-      // Правильный вариант ищем по тексту — его позиция после перемешивания
-      // неизвестна, но сам вариант обязан быть на экране.
-      await tester.tap(find.text('четыре'));
-      await tester.pump();
+          await tester.tap(find.text('четыре'));
+          await tester.pump();
 
-      await tester.tap(find.text('Завершить тест'));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 100));
+          await tester.tap(find.text('Завершить тест'));
+          await tester.pump(const Duration(milliseconds: 400));
+          await tester.pump(const Duration(milliseconds: 100));
 
-      expect(result, isNotNull);
-      expect(result!.percent, equals(100));
-      expect(result!.passed, isTrue);
-      expect(result!.answers[0], equals(t.questions[0].correct),
-          reason: 'в answers должен попасть реальный индекс, а не позиция '
-              'на экране');
-    });
+          expect(result, isNotNull);
+          expect(result!.percent, equals(100));
+          expect(result!.passed, isTrue);
+          expect(result!.answers[0], equals(t.questions[0].correct),
+              reason: 'в answers должен попасть реальный индекс, а не позиция '
+                  'на экране');
+        });
 
     testWidgets('неверный ответ даёт ноль и провал', (tester) async {
       final t = oneQuestionTicket();
@@ -133,15 +143,13 @@ void main() {
         orders.add(visibleOrder(tester, opts));
 
         await tester.tap(find.text('Завершить тест'));
-        await tester.pump(const Duration(milliseconds: 300)); // открылся диалог
-        await tester.tap(find.text('Завершить')); // подтвердили
-        await tester.pump(const Duration(milliseconds: 300)); // диалог закрылся
-        await tester.pump(const Duration(milliseconds: 400)); // экран закрылся
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.text('Завершить'));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 400));
         expect(result, isNotNull);
       }
 
-      // Вероятность, что все 8 попыток дадут одинаковый порядок из трёх
-      // вариантов — (1/6)^7, пренебрежимо мала.
       var identical = true;
       for (final o in orders) {
         if (o.join('|') != orders.first.join('|')) identical = false;
@@ -151,61 +159,54 @@ void main() {
     });
 
     testWidgets('порядок вариантов сохраняется при возврате к вопросу',
-        (tester) async {
-      const t = Ticket(
-        id: 't2',
-        title: 'Два вопроса',
-        questions: [
-          Question(text: 'Первый?', options: ['а', 'б'], correct: 0),
-          Question(text: 'Второй?', options: ['в', 'г'], correct: 1),
-        ],
-      );
-      await pumpHome(tester, t);
-      await openExam(tester);
+            (tester) async {
+          const t = Ticket(
+            id: 't2',
+            title: 'Два вопроса',
+            questions: [
+              Question(text: 'Первый?', options: ['а', 'б'], correct: 0),
+              Question(text: 'Второй?', options: ['в', 'г'], correct: 1),
+            ],
+          );
+          await pumpHome(tester, t);
+          await openExam(tester);
 
-      // Первый вопрос, идём вперёд.
-      await tester.tap(find.text('Далее'));
-      await tester.pump();
+          await tester.tap(find.text('Далее'));
+          await tester.pump();
 
-      final before = visibleOrder(tester, ['в', 'г']);
+          final before = visibleOrder(tester, ['в', 'г']);
 
-      // Возвращаемся назад и снова вперёд.
-      await tester.tap(find.byIcon(Icons.arrow_back));
-      await tester.pump();
-      await tester.tap(find.text('Далее'));
-      await tester.pump();
+          await tester.tap(find.byIcon(Icons.arrow_back));
+          await tester.pump();
+          await tester.tap(find.text('Далее'));
+          await tester.pump();
 
-      final after = visibleOrder(tester, ['в', 'г']);
-      expect(after, equals(before),
-          reason: 'перемешивание — на попытку, а не на показ вопроса');
-    });
+          final after = visibleOrder(tester, ['в', 'г']);
+          expect(after, equals(before),
+              reason: 'перемешивание — на попытку, а не на показ вопроса');
+        });
 
     testWidgets(
         'Подтверждение выхода: «Продолжить» остаётся, '
-        '«Прервать» выходит без результата', (tester) async {
+            '«Прервать» выходит без результата', (tester) async {
       final t = oneQuestionTicket();
       await pumpHome(tester, t);
       await openExam(tester);
 
-      // Крестик — диалог.
       await tester.tap(find.byIcon(Icons.close));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Прервать экзамен?'), findsOneWidget);
 
-      // «Продолжить» — остаёмся на экзамене.
       await tester.tap(find.text('Продолжить'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Вопрос 1 из 1'), findsOneWidget);
       expect(result, isNull);
 
-      // Снова крестик, теперь «Прервать» — выходим без результата.
       await tester.tap(find.byIcon(Icons.close));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('Прервать'));
-      await tester
-          .pump(const Duration(milliseconds: 300)); // диалог закрывается
-      await tester
-          .pump(const Duration(milliseconds: 500)); // экзамен закрывается
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Вопрос 1 из 1'), findsNothing);
       expect(result, isNull, reason: 'прерванная попытка не сохраняется');
@@ -215,7 +216,6 @@ void main() {
       final storage = AppStorage.instance;
       final t = oneQuestionTicket();
 
-      // Студент уже сдал этот билет.
       await storage.addResult(ExamResult(
         id: 'r1',
         studentId: storage.currentUser!.id,
@@ -266,48 +266,47 @@ void main() {
     });
 
     testWidgets('завершение с неотвеченными вопросами требует подтверждения',
-        (tester) async {
-      const t = Ticket(
-        id: 't3',
-        title: 'Два вопроса',
-        questions: [
-          Question(text: 'Первый?', options: ['а', 'б'], correct: 0),
-          Question(text: 'Второй?', options: ['в', 'г'], correct: 1),
-        ],
-      );
-      await pumpHome(tester, t);
-      await openExam(tester);
+            (tester) async {
+          const t = Ticket(
+            id: 't3',
+            title: 'Два вопроса',
+            questions: [
+              Question(text: 'Первый?', options: ['а', 'б'], correct: 0),
+              Question(text: 'Второй?', options: ['в', 'г'], correct: 1),
+            ],
+          );
+          await pumpHome(tester, t);
+          await openExam(tester);
 
-      await tester.tap(find.text('Далее'));
-      await tester.pump();
-      await tester.tap(find.text('Завершить тест'));
-      await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(find.text('Далее'));
+          await tester.pump();
+          await tester.tap(find.text('Завершить тест'));
+          await tester.pump(const Duration(milliseconds: 300));
 
-      expect(find.text('Завершить тест?'), findsOneWidget);
-      expect(find.text('Без ответа осталось вопросов: 2.'), findsOneWidget);
+          expect(find.text('Завершить тест?'), findsOneWidget);
+          expect(find.text('Без ответа осталось вопросов: 2.'), findsOneWidget);
 
-      await tester.tap(find.text('Завершить'));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 500));
+          await tester.tap(find.text('Завершить'));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 500));
 
-      expect(result, isNotNull);
-      expect(result!.percent, equals(0));
-    });
+          expect(result, isNotNull);
+          expect(result!.percent, equals(0));
+        });
 
     testWidgets('время вышло — экзамен завершается автоматически',
-        (tester) async {
-      final t = oneQuestionTicket(); // 30 секунд на 1 вопрос
-      await pumpHome(tester, t);
-      await openExam(tester);
+            (tester) async {
+          final t = oneQuestionTicket();
+          await pumpHome(tester, t);
+          await openExam(tester);
 
-      // Прокручиваем фейковое время за пределы таймера.
-      await tester.pump(const Duration(seconds: 35));
-      await tester.pump(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 35));
+          await tester.pump(const Duration(milliseconds: 500));
 
-      expect(result, isNotNull,
-          reason: 'экзамен должен завершиться сам по истечении времени');
-      expect(result!.percent, equals(0));
-      expect(find.text('Вопрос 1 из 1'), findsNothing);
-    });
+          expect(result, isNotNull,
+              reason: 'экзамен должен завершиться сам по истечении времени');
+          expect(result!.percent, equals(0));
+          expect(find.text('Вопрос 1 из 1'), findsNothing);
+        });
   });
 }

@@ -15,6 +15,7 @@ import 'access_codes_screen.dart';
 import 'teachers_list_screen.dart';
 import 'change_password_screen.dart';
 import 'whats_new_dialog.dart';
+import 'about_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -86,7 +87,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     final user = AppStorage.instance.currentUser;
-    final isAdmin = user?.role == 'admin';
+    // ИСПРАВЛЕНО: role — enum UserRole, используем геттер isAdmin
+    final isAdmin = user?.isAdmin ?? false;
 
     // ---------- АДМИН: сохранение без кода ----------
     if (isAdmin) {
@@ -164,25 +166,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.pop(context);
   }
 
-  /// Применение настроек через QR. В отличие от ручного сохранения,
-  /// код доступа требуется ВСЕМ, включая администратора: QR можно
-  /// отсканировать с чужого экрана, и поблажка админу здесь стала бы
-  /// обходом проверки. После применения экран перечитывает ссылку,
-  /// а если «ссылка по умолчанию» ещё не задана — предзаполняет её
-  /// поле отсканированной ссылкой (сохраняется только по кнопке).
   Future<void> _scanQr() async {
     final applied = await syncFromQrFlow(context);
     if (!applied || !mounted) return;
     setState(() => _loading = true);
-    await _load(); // перечитает url, токен и ClientID после QR
+    await _load();
     if (!mounted) return;
 
-    // Ссылка по умолчанию не перезаписывается сканом: она задана админом
-    // для новых устройств. Но если она ещё пуста — предлагаем отсканированную.
     if (_defaultUrlCtrl.text.trim().isEmpty) {
       setState(() {
         _defaultUrlCtrl.text = _urlCtrl.text.trim();
-        _hasDefaultUrl = true; // поле заполнено, но ещё НЕ сохранено
+        _hasDefaultUrl = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -193,8 +187,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  /// Показ QR с текущей ссылкой — для передачи настроек на другие
-  /// устройства. Код доступа в QR не зашивается.
   Future<void> _showQr() async {
     final url = _urlCtrl.text.trim();
     if (url.isEmpty) {
@@ -232,15 +224,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// Открывает страницу авторизации Яндекса в браузере.
-  /// Пользователь разрешает доступ — и на странице появляется токен,
-  /// который он копирует и вставляет в поле ниже. Можно вставить и всю
-  /// строку редиректа целиком — токен извлечётся автоматически.
   Future<void> _openAuthorizePage() async {
     final url = await ConnectionSettings.buildAuthorizeUrl();
-
-    // После await виджет мог быть закрыт — контекст используем
-    // только если экран ещё жив.
     if (!mounted) return;
 
     if (url == null) {
@@ -273,8 +258,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
-    // Если вставлена вся строка редиректа целиком — извлекаем токен
-    // из access_token=... автоматически.
     final m = RegExp(r'access_token=([^&\s#]+)').firstMatch(token);
     if (m != null) token = m.group(1)!;
     token = Uri.decodeComponent(token);
@@ -309,7 +292,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// Проверка токена запросом к API Диска.
   Future<bool> _checkToken(String token) async {
     try {
       final resp = await http.get(
@@ -376,7 +358,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final c = AppColors.of(context);
     final user = AppStorage.instance.currentUser;
     final isTeacher = user?.isTeacher ?? false;
-    final isAdmin = user?.role == 'admin';
+    // ИСПРАВЛЕНО: role — enum UserRole
+    final isAdmin = user?.isAdmin ?? false;
     final canManageTeacherCodes = isAdmin || isTeacher;
 
     return Scaffold(
@@ -403,8 +386,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Для не-админа ссылка всегда замаскирована: посмотреть или
-          // скопировать путь нельзя — он не виден никому, кроме админа.
           if (!isAdmin && !_urlRevealed)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
@@ -436,11 +417,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () => setState(() {
                   if (_urlRevealed) {
-                    // Возврат к маске: несохранённый ввод теряется,
-                    // в поле возвращается сохранённая ссылка.
                     _urlCtrl.text = _loadedUrl;
                   } else {
-                    // Редактирование с нуля: сохранённый путь не показываем.
                     _urlCtrl.clear();
                   }
                   _urlRevealed = !_urlRevealed;
@@ -487,7 +465,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Шаг 1: ClientID
             const Text('1. ClientID приложения',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
@@ -515,7 +492,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('Сохранить ClientID'),
             ),
 
-            // Шаг 2: получение токена
             const SizedBox(height: 16),
             const Text('2. OAuth-токен',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
@@ -565,7 +541,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
 
-            // Шаг 3: ссылка на папку по умолчанию
             const SizedBox(height: 16),
             const Text('3. Ссылка на папку по умолчанию',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
@@ -595,6 +570,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: const Text('Сохранить ссылку по умолчанию'),
             ),
           ],
+
+          // ---------- О ПРИЛОЖЕНИИ (для всех) ----------
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 8),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('О приложении'),
+              subtitle: const Text(
+                'Версия, лицензии, инструкция',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AboutScreen()),
+              ),
+            ),
+          ),
+
           // ---------- БЕЗОПАСНОСТЬ ----------
           const SizedBox(height: 24),
           const Divider(),
@@ -605,9 +602,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 8),
 
-          // Переключатель темы: системная / светлая / тёмная.
-          // Выбор сохраняется в SharedPreferences и применяется
-          // мгновенно через ThemeController.
           Card(
             margin: EdgeInsets.zero,
             child: Padding(

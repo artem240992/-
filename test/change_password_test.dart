@@ -1,32 +1,48 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:exam_app/core/security/password_hasher.dart';
 import 'package:exam_app/models.dart';
+import 'package:exam_app/services/database_service.dart';
 import 'package:exam_app/storage.dart';
 
 /// Тесты смены пароля (AppStorage.changePassword).
 ///
-/// Хранилище — синглтон, поэтому каждый тест начинает с чистого
-/// SharedPreferences и повторной загрузки: load() пересоздаёт базу,
-/// когда хранилище пустое.
+/// Источник правды — SQLite (DatabaseService). SharedPreferences хранит
+/// только сессию и коды доступа, поэтому сброс между тестами делаем
+/// через очистку таблиц БД + очистку in-memory кэша в AppStorage.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  // Счётчик для уникальных логинов: объявлен до функции, которая его
-  // использует — локальные переменные в Dart читаются только после
-  // своего объявления.
   var counter = 0;
 
-  /// Полный сброс хранилища: пустые prefs + повторная загрузка.
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+  });
+
   Future<void> resetStorage() async {
     SharedPreferences.setMockInitialValues({});
+
+    // Чистим SQLite.
+    final db = await DatabaseService.instance.database;
+    await db.delete('students');
+    await db.delete('tickets');
+    await db.delete('results');
+    await db.delete('lessons');
+    await db.delete('attendance_records');
+
     final s = AppStorage.instance;
     s.currentUser = null;
     s.currentUserNotifier.value = null;
+    s.db.students.clear();
+    s.db.tickets.clear();
+    s.db.results.clear();
+
     await s.load();
   }
 
-  /// Регистрирует студента с уникальным логином и возвращает его логин.
   Future<String> registerStudent({String password = 'pass1234'}) async {
     final login =
         'change_pw_${DateTime.now().microsecondsSinceEpoch}_${counter++}';
@@ -41,7 +57,7 @@ void main() {
   }
 
   group('changePassword', () {
-    test('меняет пароль: со старым вход отклоняется, новый работает', () async {
+    test('меняет пароль: старый больше не работает, новый работает', () async {
       await resetStorage();
       final login = await registerStudent();
       final storage = AppStorage.instance;
@@ -52,14 +68,13 @@ void main() {
       );
       expect(result, isNull);
 
-      final oldLogin = await storage.login(login, 'pass1234');
-      expect(oldLogin, isNotNull, reason: 'старый пароль всё ещё действует');
-      // login перезаписал currentUser на успешный вход — выходим и входим
-      // с новым паролем, чтобы проверить оба сценария чисто.
       await storage.logout();
+      expect(await storage.login(login, 'pass1234'), isNotNull,
+          reason: 'старый пароль всё ещё действует');
 
-      final newLogin = await storage.login(login, 'newPassword9');
-      expect(newLogin, isNull, reason: 'вход с новым паролем не удался');
+      await storage.logout();
+      expect(await storage.login(login, 'newPassword9'), isNull,
+          reason: 'вход с новым паролем не удался');
       expect(storage.currentUser?.login, login);
     });
 
@@ -74,10 +89,8 @@ void main() {
       );
       expect(result, 'Текущий пароль неверный');
 
-      // Пароль остался прежним: вход со старым работает.
       await storage.logout();
-      final oldLogin = await storage.login(login, 'pass1234');
-      expect(oldLogin, isNull);
+      expect(await storage.login(login, 'pass1234'), isNull);
     });
 
     test('новый пароль короче 8 символов — ошибка', () async {
@@ -102,7 +115,7 @@ void main() {
       expect(result, 'Пользователь не авторизован');
     });
 
-    test('после смены currentUser указывает на обновлённую запись', () async {
+    test('после смены currentUser остаётся тем же пользователем', () async {
       await resetStorage();
       await registerStudent();
       final storage = AppStorage.instance;
@@ -114,52 +127,54 @@ void main() {
       );
       expect(result, isNull);
 
-      final userAfter = storage.currentUser;
-      expect(userAfter, isNotNull);
-      expect(identical(userBefore, userAfter), isFalse,
-          reason: 'currentUser должен быть перевешан на новый объект');
-      expect(userAfter!.id, userBefore!.id);
-      expect(userAfter.login, userBefore.login);
+      // В новой схеме пароля в модели нет, поэтому currentUser не обязан
+      // пересоздаваться — достаточно, что он указывает на того же человека.
+      expect(storage.currentUser, isNotNull);
+      expect(storage.currentUser!.id, userBefore!.id);
+      expect(storage.currentUser!.login, userBefore.login);
     });
 
-    test(
-        'plaintext-пароль из старой версии: смена работает '
-        'и заодно хэширует пароль', () async {
+    test('в БД хранится PBKDF2-хеш, а не plaintext', () async {
       await resetStorage();
-      final storage = AppStorage.instance;
+      final login = await registerStudent(password: 'plainOld1');
 
-      // Вручную кладём пользователя со старым plaintext-паролем.
-      final login = 'legacy_${DateTime.now().microsecondsSinceEpoch}';
-      final legacy = Student(
-        id: 'legacy_test_id',
-        login: login,
-        password: 'plainOld1', // не хэш — так хранили старые версии
-        name: 'Старый Студент',
-        group: 'Т-102',
-        role: 'student',
+      final student = await DatabaseService.instance.findByLogin(login);
+      expect(student, isNotNull);
+
+      final hash = await DatabaseService.instance.getPasswordHash(student!.id);
+      expect(hash, isNotNull);
+      expect(hash, isNotEmpty);
+      expect(hash, isNot(equals('plainOld1')),
+          reason: 'в БД не должно быть plaintext-пароля');
+      expect(PasswordHasher.verify('plainOld1', hash!), isTrue);
+    });
+
+    test('пользователь без пароля — войти нельзя', () async {
+      await resetStorage();
+
+      final id = 'no_pwd_${DateTime.now().microsecondsSinceEpoch}';
+      const s = Student(
+        id: 'no_pwd',
+        login: 'no_pwd_user',
+        name: 'Без Пароля',
+        group: 'Т-101',
+        role: UserRole.student,
       );
-      storage.db.students.add(legacy);
-      storage.currentUser = legacy;
-      storage.currentUserNotifier.value = legacy;
-
-      final result = await storage.changePassword(
-        currentPassword: 'plainOld1',
-        newPassword: 'newPassword9',
+      // Сохраняем в SQLite без хеша (пустая строка).
+      await DatabaseService.instance.insertStudentRaw(
+        id: s.id,
+        fullName: s.name,
+        passwordHash: '',
+        group: s.group,
+        login: s.login,
       );
-      expect(result, isNull);
+      AppStorage.instance.db.students.add(s);
 
-      // Пароль в базе теперь хэш.
-      final stored = storage.db.students
-          .firstWhere((s) => s.id == 'legacy_test_id')
-          .password;
-      expect(PasswordHasher.isHashed(stored), isTrue,
-          reason: 'plaintext-пароль должен быть захэширован после смены');
-
-      // Старый plaintext больше не входит, новый работает.
-      await storage.logout();
-      expect(await storage.login(login, 'plainOld1'), isNotNull);
-      await storage.logout();
-      expect(await storage.login(login, 'newPassword9'), isNull);
+      final err = await AppStorage.instance.login('no_pwd_user', 'anything');
+      expect(err, isNotNull);
+      expect(err, contains('не зачислен'));
+      // id на будущее — чтобы не было предупреждения о неиспользуемой переменной.
+      expect(id, isNotEmpty);
     });
 
     test('смена переживает перезагрузку хранилища', () async {
@@ -173,12 +188,12 @@ void main() {
       );
       expect(result, isNull);
 
-      // Перезагрузка из тех же SharedPreferences (persist сработал).
+      // Перезагрузка из SQLite (хеш должен сохраниться).
       await storage.load();
       await storage.logout();
+
       expect(await storage.login(login, 'pass1234'), isNotNull,
-          reason:
-              'старый пароль вернулся после перезагрузки — persist не прошёл');
+          reason: 'старый пароль вернулся после перезагрузки');
       await storage.logout();
       expect(await storage.login(login, 'newPassword9'), isNull);
     });

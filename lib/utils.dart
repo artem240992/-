@@ -18,5 +18,5 @@ String initials(String name) => name
 const List<String> kLetters = ['А', 'Б', 'В', 'Г', 'Д', 'Е'];
 
 // ==================== ИНФОРМАЦИЯ О ПРИЛОЖЕНИИ ====================
-const String kAppVersion = '1.2.12';
-const String kReleaseDate = '16.12.2026';
+const String kAppVersion = '1.2.15';
+const String kReleaseDate = '26.12.2026';

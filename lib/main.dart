@@ -1,37 +1,65 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalMaterialLocalizations;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kProfileMode, kReleaseMode;
 
 import 'models.dart';
+import 'screens/about_screen.dart';
 import 'screens/auth_screen.dart';
+import 'screens/enroll_screen.dart';
+import 'screens/first_run_screen.dart';
 import 'screens/lessons_list_screen.dart';
-import 'screens/splash_screen.dart'; // Импорт заставки
+import 'screens/splash_screen.dart';
 import 'screens/student_home.dart';
 import 'screens/teacher_home.dart';
+import 'services/database_service.dart';
+import 'services/enrollment_service.dart';
+import 'services/notification_service.dart';
+import 'services/outbox_service.dart';
+import 'services/token_storage.dart';
+import 'services/yandex_disk_api.dart';
+import 'data/repositories/student_repository.dart';
 import 'storage.dart';
 import 'theme.dart';
-import 'services/notification_service.dart';
+import 'services/service_locator.dart';
+
+late final DatabaseService db;
+late final StudentRepository studentRepository;
+late final EnrollmentService enrollmentService;
+late final YandexDiskApi yandexDiskApi;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Инициализация уведомлений
-  await NotificationService.init(); // <--- Добавьте эту строку
+  await NotificationService.init();
 
-  // Настольные платформы: sqflite работает только через FFI-бэкенд.
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   }
 
-  // Тему грузим до runApp, чтобы заставка сразу была в правильных цветах
+  db = DatabaseService.instance;
+  await db.database;
+  studentRepository = StudentRepository(db);
+
+  yandexDiskApi = ServiceLocator.instance.yandexDiskApi;
+
+  enrollmentService = EnrollmentService(
+    api: yandexDiskApi,
+    repo: studentRepository,
+    clock: DateTime.now,
+  );
+
   await ThemeController.load();
 
   runApp(const ExamApp());
 }
 
-// Делаем ExamApp стейтфулом, чтобы управлять состоянием загрузки
 class ExamApp extends StatefulWidget {
   const ExamApp({super.key});
 
@@ -41,6 +69,8 @@ class ExamApp extends StatefulWidget {
 
 class _ExamAppState extends State<ExamApp> {
   bool _isLoading = true;
+  bool _needsFirstRun = false;
+  Timer? _outboxTimer;
 
   @override
   void initState() {
@@ -48,13 +78,37 @@ class _ExamAppState extends State<ExamApp> {
     _init();
   }
 
+  @override
+  void dispose() {
+    _outboxTimer?.cancel();
+    super.dispose();
+  }
+
   Future<void> _init() async {
-    // Загружаем базу данных и настройки пользователя
     await AppStorage.instance.load();
 
-    // Небольшая искусственная задержка, чтобы пользователь успел
-    // насладиться красивой анимацией (можно убрать, если не нужно)
-    await Future.delayed(const Duration(seconds: 10));
+    // Debug / Profile: создаём или чиним admin/admin (для отладки).
+    if (kDebugMode || kProfileMode) {
+      await AppStorage.instance.seedTestAdmin();
+    }
+
+    // Release: если в БД нет ни одного пользователя — показываем экран
+    // создания первого администратора с паролем, который вводит пользователь.
+    if (kReleaseMode) {
+      final hasUsers = await AppStorage.instance.hasAnyUsers();
+      _needsFirstRun = !hasUsers;
+    }
+
+    // Offline-first: отправляем «застрявшие» исходящие во ВСЕХ режимах.
+    try {
+      await OutboxService.instance.processPending(yandexDiskApi);
+    } catch (_) {}
+
+    _outboxTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      try {
+        await OutboxService.instance.processPending(yandexDiskApi);
+      } catch (_) {}
+    });
 
     if (mounted) {
       setState(() => _isLoading = false);
@@ -68,30 +122,38 @@ class _ExamAppState extends State<ExamApp> {
       builder: (context, _) => MaterialApp(
         title: 'Экзамен',
         debugShowCheckedModeBanner: false,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [
+          Locale('ru', 'RU'),
+          Locale('en', 'US'),
+        ],
+        locale: const Locale('ru', 'RU'),
         theme: _buildTheme(Brightness.light),
         darkTheme: _buildTheme(Brightness.dark),
         themeMode: ThemeController.mode.value,
         routes: {
           LessonsListScreen.routeName: (_) => const LessonsListScreen(),
+          EnrollScreen.routeName: (_) => EnrollScreen(
+                enrollment: enrollmentService,
+              ),
+          AboutScreen.routeName: (_) => const AboutScreen(),
         },
-        home: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 600),
-          // Плавный переход от заставки к контенту
-          child: _isLoading
-              ? const SplashScreen()
-              : ValueListenableBuilder<Student?>(
-                  valueListenable: AppStorage.instance.currentUserNotifier,
-                  builder: (context, user, _) {
-                    if (user == null) {
-                      return const AuthScreen();
-                    }
-                    if (user.isTeacher || user.isAdmin) {
-                      return const TeacherHome();
-                    }
-                    return const StudentHome();
-                  },
-                ),
-        ),
+        home: _isLoading
+            ? const SplashScreen()
+            : _needsFirstRun
+                ? const FirstRunScreen()
+                : ValueListenableBuilder<Student?>(
+                    valueListenable: AppStorage.instance.currentUserNotifier,
+                    builder: (context, user, _) {
+                      if (user == null) {
+                        return const AuthScreen();
+                      }
+                      if (user.isTeacher || user.isAdmin) {
+                        return const TeacherHome();
+                      }
+                      return const StudentHome();
+                    },
+                  ),
       ),
     );
   }

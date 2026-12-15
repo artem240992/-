@@ -1,168 +1,193 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:exam_app/core/security/password_hasher.dart';
 import 'package:exam_app/models.dart';
+import 'package:exam_app/services/database_service.dart';
 import 'package:exam_app/storage.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+  });
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+
+    // Чистим SQLite — иначе данные из прошлого теста попадут в текущий.
+    final db = await DatabaseService.instance.database;
+    await db.delete('students');
+    await db.delete('tickets');
+    await db.delete('results');
+    await db.delete('lessons');
+    await db.delete('attendance_records');
+
     final storage = AppStorage.instance;
+    storage.currentUser = null;
+    storage.currentUserNotifier.value = null;
+
     await storage.load();
-    // Сбрасываем сессию от предыдущего теста: синглтон живёт дольше тестов.
     await storage.logout();
   });
 
-  group('Миграция паролей', () {
-    test('plaintext-пароли превращаются в хэши, пустые не трогаются',
-            () async {
-          final storage = AppStorage.instance;
-          await storage.load();
+  // ============================================================================
+  // СОХРАНЕНИЕ ПАРОЛЕЙ ПРИ СИНХРОНИЗАЦИИ
+  // ============================================================================
 
-          await storage.applySyncStudents([
-            const Student(
-              id: 'old1', login: 'ivanov', password: 'qwerty',
-              name: 'Иванов И.', group: 'ИС-21', role: 'student',
-            ),
-            const Student(
-              id: 'issued1', login: 'petrov', password: '',
-              name: 'Петров П.', group: 'ИС-21', role: 'student',
-            ),
-          ]);
-
-          final ivanov = storage.db.students.firstWhere((s) => s.login == 'ivanov');
-          final petrov = storage.db.students.firstWhere((s) => s.login == 'petrov');
-
-          expect(PasswordHasher.isHashed(ivanov.password), isTrue);
-          expect(petrov.password, isEmpty);
-        });
-
-    test('старый студент входит под тем же паролем после миграции',
-            () async {
-          final storage = AppStorage.instance;
-          await storage.load();
-
-          await storage.applySyncStudents([
-            const Student(
-              id: 'old1', login: 'ivanov', password: 'qwerty',
-              name: 'Иванов И.', group: 'ИС-21', role: 'student',
-            ),
-          ]);
-
-          final err = await storage.login('ivanov', 'qwerty');
-          expect(err, isNull);
-          expect(storage.currentUser?.login, equals('ivanov'));
-
-          final s = storage.db.students.firstWhere((e) => e.login == 'ivanov');
-          expect(PasswordHasher.isHashed(s.password), isTrue);
-        });
-  });
-
-  group('Регистрация и захват выданного логина', () {
-    test('регистрация на выданный логин задаёт пароль и сохраняет ФИО',
-            () async {
-          final storage = AppStorage.instance;
-          await storage.load();
-
-          await storage.applySyncStudents([
-            const Student(
-              id: 'issued1', login: 'petrov', password: '',
-              name: 'Петров Пётр', group: 'ИС-21', role: 'student',
-            ),
-          ]);
-
-          final err = await storage.register(
-            name: 'Сидоров С.', group: 'ИС-22',
-            login: 'petrov', password: 'mypassword',
-          );
-
-          expect(err, isNull);
-          final s = storage.db.students.firstWhere((e) => e.login == 'petrov');
-          expect(PasswordHasher.verify('mypassword', s.password), isTrue);
-          expect(s.name, equals('Петров Пётр'));
-          expect(s.group, equals('ИС-21'));
-        });
-
-    test('захваченный логин защищён: чужой пароль не входит', () async {
+  group('Сохранение паролей при синхронизации', () {
+    test('applySyncStudents не затирает password_hash', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
+      // 1. Студент зарегистрировался — в SQLite есть PBKDF2-хеш.
+      await storage.register(
+        name: 'Иванов И.',
+        group: 'ИС-21',
+        login: 'ivanov',
+        password: 'pass1234',
+      );
+      final studentId = storage.currentUser!.id;
+
+      final hashBefore =
+          await DatabaseService.instance.getPasswordHash(studentId);
+      expect(hashBefore, isNotNull);
+      expect(hashBefore, isNotEmpty);
+      expect(PasswordHasher.verify('pass1234', hashBefore!), isTrue);
+      await storage.logout();
+
+      // 2. Sync приходит с тем же студентом. Student больше не содержит
+      //    поля password — пароль в модели отсутствует.
       await storage.applySyncStudents([
-        const Student(
-          id: 'issued1', login: 'petrov', password: '',
-          name: 'Петров Пётр', group: 'ИС-21', role: 'student',
+        Student(
+          id: studentId,
+          login: 'ivanov',
+          name: 'Иванов И. (из 1С)',
+          group: 'ИС-21',
+          role: UserRole.student,
         ),
       ]);
 
-      await storage.register(
-        name: 'x', group: 'x', login: 'petrov', password: 'mypassword',
-      );
-
-      final err = await storage.register(
-        name: 'y', group: 'y', login: 'petrov', password: 'other1234',
-      );
-      expect(err, isNotNull);
-
-      final loginErr = await storage.login('petrov', 'mypassword');
-      expect(loginErr, isNull);
+      // 3. Пароль не затирается — студент всё ещё может войти.
+      final hashAfter =
+          await DatabaseService.instance.getPasswordHash(studentId);
+      expect(hashAfter, equals(hashBefore),
+          reason: 'upsertStudents должен использовать ON CONFLICT DO UPDATE');
+      expect(await storage.login('ivanov', 'pass1234'), isNull);
     });
+  });
 
-    test('существующий логин с верным паролем — это вход', () async {
+  // ============================================================================
+  // РЕГИСТРАЦИЯ
+  // ============================================================================
+
+  group('Регистрация', () {
+    test('регистрация на занятый логин — ошибка (без «захвата»)', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
+      // Первый студент занимает логин.
       await storage.register(
-        name: 'Иванов И.', group: 'ИС-21',
-        login: 'ivanov', password: 'pass1234',
+        name: 'Петров Пётр',
+        group: 'ИС-21',
+        login: 'petrov',
+        password: 'pass1234',
       );
       await storage.logout();
 
+      // Второй пытается занять тот же логин — отказ.
       final err = await storage.register(
-        name: 'Дубль', group: 'ДР',
-        login: 'ivanov', password: 'pass1234',
+        name: 'Сидоров С.',
+        group: 'ИС-22',
+        login: 'petrov',
+        password: 'otherPass9',
       );
-      expect(err, isNull, reason: 'верный пароль = вход, не ошибка');
+      expect(err, isNotNull);
+      expect(err, contains('занят'));
+
+      // Оригинальный пароль работает, чужой — нет.
+      expect(await storage.login('petrov', 'pass1234'), isNull);
+      await storage.logout();
+      expect(await storage.login('petrov', 'otherPass9'), isNotNull);
+    });
+
+    test('регистрация на свободный логин — успех', () async {
+      final storage = AppStorage.instance;
+
+      final err = await storage.register(
+        name: 'Иванов И.',
+        group: 'ИС-21',
+        login: 'ivanov',
+        password: 'pass1234',
+      );
+      expect(err, isNull);
       expect(storage.currentUser?.login, equals('ivanov'));
     });
 
-    test('короткий пароль отклоняется', () async {
+    test('короткий пароль (< 8 символов) отклоняется', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final err = await storage.register(
-        name: 'x', group: 'x', login: 'short', password: 'abc',
+        name: 'x',
+        group: 'x',
+        login: 'short',
+        password: 'abc',
       );
       expect(err, isNotNull);
+      expect(err, contains('8'));
     });
   });
+
+  // ============================================================================
+  // УЧЁТКИ
+  // ============================================================================
 
   group('Учётки', () {
     test('addStudent: успех, дубликат, короткий пароль', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
-      expect(await storage.addStudent(
-          name: 'Иванов И.', group: 'ИС-21',
-          login: 'ivanov', password: 'pass1234'), isNull);
+      expect(
+        await storage.addStudent(
+          name: 'Иванов И.',
+          group: 'ИС-21',
+          login: 'ivanov',
+          password: 'pass1234',
+        ),
+        isNull,
+      );
 
-      expect(await storage.addStudent(
-          name: 'Дубль', group: 'ИС-21',
-          login: 'IVANOV', password: 'pass1234'),
-          isNotNull, reason: 'дубликат без учёта регистра');
+      expect(
+        await storage.addStudent(
+          name: 'Дубль',
+          group: 'ИС-21',
+          login: 'IVANOV',
+          password: 'pass1234',
+        ),
+        isNotNull,
+        reason: 'дубликат без учёта регистра',
+      );
 
-      expect(await storage.addStudent(
-          name: 'x', group: 'x', login: 'abc', password: '12'), isNotNull);
+      expect(
+        await storage.addStudent(
+          name: 'x',
+          group: 'x',
+          login: 'abc',
+          password: '12',
+        ),
+        isNotNull,
+      );
     });
 
     test('login: неверный пароль, верный, выход', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.addStudent(
-          name: 'Иванов И.', group: 'ИС-21',
-          login: 'ivanov', password: 'pass1234');
+        name: 'Иванов И.',
+        group: 'ИС-21',
+        login: 'ivanov',
+        password: 'pass1234',
+      );
 
       expect(await storage.login('ivanov', 'wrongpass'), isNotNull);
       expect(await storage.login('IVANOV', 'pass1234'), isNull);
@@ -174,11 +199,13 @@ void main() {
 
     test('activatePro включает премиум', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.register(
-          name: 'Иванов И.', group: 'ИС-21',
-          login: 'ivanov', password: 'pass1234');
+        name: 'Иванов И.',
+        group: 'ИС-21',
+        login: 'ivanov',
+        password: 'pass1234',
+      );
       final id = storage.currentUser!.id;
 
       await storage.activatePro(id);
@@ -189,17 +216,25 @@ void main() {
 
     test('deleteStudent удаляет и его результаты', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.register(
-          name: 'Иванов И.', group: 'ИС-21',
-          login: 'ivanov', password: 'pass1234');
+        name: 'Иванов И.',
+        group: 'ИС-21',
+        login: 'ivanov',
+        password: 'pass1234',
+      );
       final id = storage.currentUser!.id;
 
       await storage.addResult(ExamResult(
-        id: 'r1', studentId: id, ticketId: 't1',
-        score: 5, total: 10, percent: 50, passed: false,
-        date: DateTime.now(), answers: const [],
+        id: 'r1',
+        studentId: id,
+        ticketId: 't1',
+        score: 5,
+        total: 10,
+        percent: 50,
+        passed: false,
+        date: DateTime.now(),
+        answers: const [],
       ));
 
       await storage.deleteStudent(id);
@@ -209,25 +244,46 @@ void main() {
     });
   });
 
+  // ============================================================================
+  // РЕЗУЛЬТАТЫ
+  // ============================================================================
+
   group('Результаты', () {
     test('bestResultsFor оставляет лучшую попытку по билету', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.addResult(ExamResult(
-        id: 'r1', studentId: 's1', ticketId: 't1',
-        score: 4, total: 10, percent: 40, passed: false,
-        date: DateTime.now(), answers: const [],
+        id: 'r1',
+        studentId: 's1',
+        ticketId: 't1',
+        score: 4,
+        total: 10,
+        percent: 40,
+        passed: false,
+        date: DateTime.now(),
+        answers: const [],
       ));
       await storage.addResult(ExamResult(
-        id: 'r2', studentId: 's1', ticketId: 't1',
-        score: 8, total: 10, percent: 80, passed: true,
-        date: DateTime.now(), answers: const [],
+        id: 'r2',
+        studentId: 's1',
+        ticketId: 't1',
+        score: 8,
+        total: 10,
+        percent: 80,
+        passed: true,
+        date: DateTime.now(),
+        answers: const [],
       ));
       await storage.addResult(ExamResult(
-        id: 'r3', studentId: 's1', ticketId: 't2',
-        score: 1, total: 10, percent: 10, passed: false,
-        date: DateTime.now(), answers: const [],
+        id: 'r3',
+        studentId: 's1',
+        ticketId: 't2',
+        score: 1,
+        total: 10,
+        percent: 10,
+        passed: false,
+        date: DateTime.now(),
+        answers: const [],
       ));
 
       final best = storage.bestResultsFor('s1');
@@ -237,10 +293,13 @@ void main() {
     });
   });
 
+  // ============================================================================
+  // БИЛЕТЫ
+  // ============================================================================
+
   group('Билеты', () {
     test('create/update/delete', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final t = await storage.createTicket('Новый билет');
       expect(storage.ticketById(t.id), isNotNull);
@@ -261,10 +320,13 @@ void main() {
     });
   });
 
+  // ============================================================================
+  // КОДЫ ПРЕПОДАВАТЕЛЕЙ
+  // ============================================================================
+
   group('Коды преподавателей', () {
     test('генерация, валидация, расходование', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final code = await storage.generateTeacherCode();
       expect(code, startsWith('TCH-'));
@@ -278,7 +340,6 @@ void main() {
 
     test('ввод в любом регистре и с пробелами принимается', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final code = await storage.generateTeacherCode();
       expect(await storage.consumeTeacherCode(' ${code.toLowerCase()} ', 't1'),
@@ -286,34 +347,35 @@ void main() {
     });
 
     test('удаление: неиспользованный убирается, использованный остаётся',
-            () async {
-          final storage = AppStorage.instance;
-          await storage.load();
+        () async {
+      final storage = AppStorage.instance;
 
-          final used = await storage.generateTeacherCode();
-          await storage.consumeTeacherCode(used, 't1');
+      final used = await storage.generateTeacherCode();
+      await storage.consumeTeacherCode(used, 't1');
 
-          final fresh = await storage.generateTeacherCode();
+      final fresh = await storage.generateTeacherCode();
 
-          await storage.deleteTeacherCode(fresh);
-          expect(storage.teacherCodes.any((c) => c.code == fresh), isFalse,
-              reason: 'неиспользованный удаляется');
-          expect(storage.teacherCodes.any((c) => c.code == used), isTrue,
-              reason: 'использованный остаётся как история');
-        });
+      await storage.deleteTeacherCode(fresh);
+      expect(storage.teacherCodes.any((c) => c.code == fresh), isFalse,
+          reason: 'неиспользованный удаляется');
+      expect(storage.teacherCodes.any((c) => c.code == used), isTrue,
+          reason: 'использованный остаётся как история');
+    });
 
     test('mergeRemote: новый добавляется, used переводит локальный', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final remote = TeacherCode(
-        code: 'TCH-AAAA-BBBB', createdAt: DateTime.now(),
+        code: 'TCH-AAAA-BBBB',
+        createdAt: DateTime.now(),
       );
       await storage.mergeRemoteTeacherCode(remote);
       expect(storage.teacherCodes.any((c) => c.code == remote.code), isTrue);
 
       final usedRemote = TeacherCode(
-        code: 'TCH-AAAA-BBBB', used: true, usedBy: 't1',
+        code: 'TCH-AAAA-BBBB',
+        used: true,
+        usedBy: 't1',
         createdAt: remote.createdAt,
       );
       await storage.mergeRemoteTeacherCode(usedRemote);
@@ -323,22 +385,23 @@ void main() {
 
     test('mergeRemote: локально использованный не «оживает»', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final code = await storage.generateTeacherCode();
       await storage.consumeTeacherCode(code, 't1');
 
       await storage.mergeRemoteTeacherCode(TeacherCode(
-        code: code, used: false, createdAt: DateTime.now(),
+        code: code,
+        used: false,
+        createdAt: DateTime.now(),
       ));
 
-      expect(storage.teacherCodes.firstWhere((c) => c.code == code).used,
-          isTrue, reason: 'израсходованный код не должен вернуться в свободные');
+      expect(
+          storage.teacherCodes.firstWhere((c) => c.code == code).used, isTrue,
+          reason: 'израсходованный код не должен вернуться в свободные');
     });
 
     test('коды переживают перезагрузку приложения', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final code = await storage.generateTeacherCode();
       await storage.load(); // повторная загрузка
@@ -346,13 +409,16 @@ void main() {
     });
   });
 
+  // ============================================================================
+  // КОДЫ ДОСТУПА
+  // ============================================================================
+
   group('Коды доступа к ссылке', () {
     test('генерация и валидация по ссылке', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
-      final bound = await storage.generateAccessCode(
-          url: 'https://disk.yandex.ru/d/abc');
+      final bound =
+          await storage.generateAccessCode(url: 'https://disk.yandex.ru/d/abc');
       expect(bound, startsWith('ACC-'));
       expect(storage.isAccessCodeValid(bound, 'https://disk.yandex.ru/d/abc'),
           isTrue);
@@ -365,7 +431,6 @@ void main() {
 
     test('просроченный код недействителен', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.generateAccessCode(validity: const Duration(hours: -1));
       final expired = storage.accessCodes.last;
@@ -376,7 +441,6 @@ void main() {
 
     test('отзыв: локально сразу, отзывом с Диска, без «оживления»', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       final code = await storage.generateAccessCode();
       await storage.revokeAccessCode(code);
@@ -384,32 +448,38 @@ void main() {
 
       // Удалённая версия без отзыва не должна оживить локальный код.
       await storage.mergeRemoteAccessCode(AccessCode(
-        code: code, createdAt: DateTime.now(), revoked: false,
+        code: code,
+        createdAt: DateTime.now(),
+        revoked: false,
       ));
-      expect(
-          storage.accessCodes.firstWhere((a) => a.code == code).revoked,
+      expect(storage.accessCodes.firstWhere((a) => a.code == code).revoked,
           isTrue);
     });
 
     test('mergeRemote: отзыв с другого устройства распространяется', () async {
       final storage = AppStorage.instance;
-      await storage.load();
 
       await storage.generateAccessCode();
       final code = storage.accessCodes.last.code;
 
       await storage.mergeRemoteAccessCode(AccessCode(
-        code: code, createdAt: DateTime.now(), revoked: true,
+        code: code,
+        createdAt: DateTime.now(),
+        revoked: true,
       ));
       expect(storage.isAccessCodeValid(code, 'ссылка'), isFalse);
     });
   });
 
+  // ============================================================================
+  // ШИФРОВАНИЕ КОДОВ
+  // ============================================================================
+
   group('Шифрование кодов', () {
     test('encodeCode/decodeCode — обратимая пара', () {
       const source = 'Тестовая строка 123 with spaces';
-      expect(AppStorage.decodeCode(AppStorage.encodeCode(source)),
-          equals(source));
+      expect(
+          AppStorage.decodeCode(AppStorage.encodeCode(source)), equals(source));
     });
 
     test('decodeCode мусора возвращает пустую строку', () {

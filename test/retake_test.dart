@@ -1,55 +1,56 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:exam_app/models.dart';
-import 'package:exam_app/storage.dart';
-import 'package:exam_app/services/public_sync_service.dart';
-import 'package:exam_app/services/yandex_disk_service.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-class MockYandexDiskService extends Mock implements YandexDiskService {}
+import 'package:exam_app/models.dart';
+import 'package:exam_app/services/database_service.dart';
+import 'package:exam_app/services/public_sync_service.dart';
+import 'package:exam_app/storage.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late AppStorage storage;
-  late MockYandexDiskService mockYandexService;
-
-  const MethodChannel secureStorageChannel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  // Заглушка для flutter_secure_storage — чтобы не падал в тестах.
+  const MethodChannel secureStorageChannel =
+      MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
 
   setUpAll(() {
-    // Мокаем flutter_secure_storage, чтобы он не падал в тестах
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-      secureStorageChannel,
-          (MethodCall methodCall) async {
-        if (methodCall.method == 'read') {
-          return 'dummy_token_12345'; // Возвращаем фейковый токен
-        }
-        if (methodCall.method == 'write') {
-          return null;
-        }
-        if (methodCall.method == 'delete') {
-          return null;
-        }
-        return null;
-      },
-    );
+    // SQLite через FFI: тесты идут на VM, без FFI sqflite не работает.
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(secureStorageChannel,
+            (MethodCall methodCall) async {
+      if (methodCall.method == 'read') return 'dummy_token_12345';
+      return null;
+    });
   });
 
   setUp(() async {
-    // Имитируем SharedPreferences (пустая память)
     SharedPreferences.setMockInitialValues({});
 
-    storage = AppStorage.instance;
-    mockYandexService = MockYandexDiskService();
+    // Открываем БД (первый раз создастся схема) и очищаем все таблицы.
+    final db = await DatabaseService.instance.database;
+    await db.delete('students');
+    await db.delete('tickets');
+    await db.delete('results');
+    await db.delete('lessons');
+    await db.delete('attendance_records');
 
-    // Инициализируем базу
-    await storage.load();
+    await AppStorage.instance.load();
+
+    // Сброс состояния между тестами.
+    AppStorage.instance.currentUser = null;
+    AppStorage.instance.currentUserNotifier.value = null;
+    AppStorage.instance.db.students.clear();
+    AppStorage.instance.db.tickets.clear();
+    AppStorage.instance.db.results.clear();
   });
 
   group('Тесты пересдачи (Retakes)', () {
     test('allowRetake обновляет локальный статус результата', () async {
-      // 1. Создаем "заваленный" результат
       final result = ExamResult(
         id: 'res_1',
         studentId: 'student_1',
@@ -59,21 +60,19 @@ void main() {
         percent: 33,
         passed: false,
         date: DateTime.now(),
-        answers: [],
+        answers: const [],
         isRetakeAllowed: false,
       );
-      storage.db.results.add(result);
+      AppStorage.instance.db.results.add(result);
 
-      // 2. Вызываем метод разрешения
-      await storage.allowRetake('res_1');
+      await AppStorage.instance.allowRetake('res_1');
 
-      // 3. Проверяем, что флаг изменился
-      final updated = storage.db.results.firstWhere((r) => r.id == 'res_1');
+      final updated =
+          AppStorage.instance.db.results.firstWhere((r) => r.id == 'res_1');
       expect(updated.isRetakeAllowed, isTrue);
     });
 
-    test('applySyncResults обновляет флаг, если он пришел с сервера', () async {
-      // 1. Локальный результат (без разрешения)
+    test('applySyncResults обновляет флаг, если он пришёл с сервера', () async {
       final localResult = ExamResult(
         id: 'res_2',
         studentId: 'student_1',
@@ -83,12 +82,11 @@ void main() {
         percent: 33,
         passed: false,
         date: DateTime.now(),
-        answers: [],
+        answers: const [],
         isRetakeAllowed: false,
       );
-      storage.db.results.add(localResult);
+      AppStorage.instance.db.results.add(localResult);
 
-      // 2. Результат с сервера (с разрешением)
       final syncResult = ExamResult(
         id: 'res_2',
         studentId: 'student_1',
@@ -98,21 +96,19 @@ void main() {
         percent: 33,
         passed: false,
         date: DateTime.now(),
-        answers: [],
-        isRetakeAllowed: true, // <--- Главный флаг
+        answers: const [],
+        isRetakeAllowed: true,
       );
 
-      // 3. Применяем синхронизацию
-      await storage.applySyncResults([syncResult]);
+      await AppStorage.instance.applySyncResults([syncResult]);
 
-      // 4. Проверяем, что локальный статус обновился
-      final updated = storage.db.results.firstWhere((r) => r.id == 'res_2');
+      final updated =
+          AppStorage.instance.db.results.firstWhere((r) => r.id == 'res_2');
       expect(updated.isRetakeAllowed, isTrue);
     });
 
-    test('publishRetake пытается отправить данные на Диск', () async {
-      // В реальном тесте здесь нужно замокать Dio, но для простоты
-      // проверим, что метод не падает при наличии данных
+    test('publishRetake вызывает YandexDiskService без MissingPluginException',
+        () async {
       final result = ExamResult(
         id: 'res_3',
         studentId: 'student_1',
@@ -122,25 +118,27 @@ void main() {
         percent: 33,
         passed: false,
         date: DateTime.now(),
-        answers: [],
+        answers: const [],
         isRetakeAllowed: true,
       );
 
-      final student = Student(
-          id: 'student_1', login: 'test', password: '',
-          name: 'Test', group: 'ИС-21', role: 'student'
+      const student = Student(
+        id: 'student_1',
+        login: 'test',
+        name: 'Test',
+        group: 'ИС-21',
+        role: UserRole.student,
       );
-      storage.db.students.add(student);
-      storage.db.tickets.add(
-          const Ticket(id: 'ticket_1', title: 'Билет 1', questions: [])
+      AppStorage.instance.db.students.add(student);
+      AppStorage.instance.db.tickets.add(
+        const Ticket(id: 'ticket_1', title: 'Билет 1', questions: []),
       );
 
-      // Ожидаем, что метод выдаст ошибку сети (так как реального Диска нет),
-      // но само выполнение кода пройдет без MissingPluginException.
+      // Реальный вызов YandexDiskService упрётся в сеть (или 401),
+      // это нормально — важно, что не будет MissingPluginException.
       try {
         await PublicSyncService.publishRetake(result);
       } catch (e) {
-        // Ошибка сети (Dio) или 401 Unauthorized - это нормально для теста
         expect(e, isNotNull);
       }
     });

@@ -1,7 +1,7 @@
 name: exam_app
 description: Тестирование по экзаменационным билетам
 publish_to: 'none'
-version: 1.2.12+6
+version: 1.2.15+7
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -9,32 +9,39 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Криптография
+  pointycastle: ^3.9.1
+  crypto: ^3.0.3
+
+  # Хранение
   shared_preferences: ^2.2.2
-  file_picker: ^10.3.8
-  cupertino_icons: ^1.0.6
   flutter_secure_storage: ^9.2.2
+  sqflite: ^2.3.0
+  sqflite_common_ffi: ^2.3.7
+  sqlite3: ^2.9.4
+  path: ^1.9.0
+
+  # Файлы и сеть
+  file_picker: ^10.3.8
+  path_provider: ^2.1.1
+  file: ^7.0.1
+  http: ^1.2.0
+  archive: ^4.7.1
+  url_launcher: ^6.3.3
+
+  # Яндекс (если ещё используются где-то, кроме нового YandexDiskApi)
   yandex_auth: ^1.2.0
   yandex_disk: ^0.1.1
   dio: 4.0.6
-  path_provider: ^2.1.1
-  file: ^7.0.1
-  flutter_launcher_icons: ^0.14.1
-  http: ^1.2.0
-  sqflite: ^2.3.0
-  path: ^1.9.0
-  archive: ^4.7.1
-  crypto: ^3.0.3
-  mobile_scanner: ^5.2.3   # сканирование (Android/iOS)
-  qr_flutter: ^4.1.0       # генерация QR для показа
+
+  # UI / сканеры / уведомления
+  cupertino_icons: ^1.0.6
+  mobile_scanner: ^5.2.3
+  qr_flutter: ^4.1.0
   flutter_local_notifications: ^17.2.2
-  
-  # Пин sqlite3 к 2.x: версия 3.x на сборке качает libsqlite3 с GitHub
-  # и падает при проблемах с сетью/сертификатами. Связка 2.x не требует
-  # ни скачиваний, ни build-хуков.
-  sqlite3: ^2.9.4
-  sqflite_common_ffi: ^2.3.7
-  
-  url_launcher: ^6.3.3
   material_ui: ^1.12.0
 
 dev_dependencies:
@@ -43,20 +50,18 @@ dev_dependencies:
   mocktail: ^1.0.4
   flutter_lints: ^3.0.0
   flutter_native_splash: ^2.4.0
+  flutter_launcher_icons: ^0.14.1
 
-# ==================== НАСТРОЙКА ИКОНКИ ====================
-  flutter_secure_storage_platform_interface: any
 flutter_launcher_icons:
   image_path: "assets/icon/app_icon.png"
-  android: "launcher_icon"     # имя иконки для Android
-  adaptive_icon_background: "#312E81"   # фон адаптивной иконки
+  android: "launcher_icon"
+  adaptive_icon_background: "#312E81"
   adaptive_icon_foreground: "assets/icon/app_icon.png"
   ios: true
   min_sdk_android: 21
 
-# ==================== НАСТРОЙКА НАТИВНОЙ ЗАСТАВКИ ====================
 flutter_native_splash:
-  color: "#F4F5F7" # Цвет фона (совпадает с цветом приложения)
+  color: "#F4F5F7"
   image: "assets/icon/app_icon.png"
   android_12:
     image: "assets/icon/app_icon.png"
@@ -65,4 +70,4 @@ flutter_native_splash:
 flutter:
   uses-material-design: true
   assets:
-    - assets/ # Подключаем папку с картинками
+    - assets/

@@ -11,7 +11,43 @@ import '../services/json_validator.dart';
 import '../storage.dart';
 import 'connection_settings.dart';
 
+/// Прогресс синхронизации для UI.
+class SyncProgress {
+  final int total;
+  final int current;
+  final String currentFile;
+  final String phase;
+
+  const SyncProgress({
+    this.total = 0,
+    this.current = 0,
+    this.currentFile = '',
+    this.phase = '',
+  });
+
+  double get fraction => total == 0 ? 0 : current / total;
+  bool get isActive => phase.isNotEmpty && phase != 'done';
+
+  @override
+  bool operator ==(Object other) =>
+      other is SyncProgress &&
+          total == other.total &&
+          current == other.current &&
+          currentFile == other.currentFile &&
+          phase == other.phase;
+
+  @override
+  int get hashCode => Object.hash(total, current, currentFile, phase);
+}
+
 class PublicSyncService {
+  static final ValueNotifier<SyncProgress> progress =
+  ValueNotifier(const SyncProgress());
+
+  /// Глобальный мьютекс: если синхронизация уже идёт, второй вызов
+  /// дождётся того же результата (не будет параллельных запросов).
+  static Future<SyncStats>? _ongoingSync;
+
   static const _base = 'https://cloud-api.yandex.net/v1/disk/public/resources';
   static bool isTestMode = false;
 
@@ -58,16 +94,32 @@ class PublicSyncService {
   }
 
   static Future<SyncStats> syncFromPublicUrl(String input) async {
-    // ==================== ДОБАВЛЕНО ====================
     if (isTestMode) {
-      return const SyncStats(tickets: 0, students: 0, results: 0, codes: 0);
+      return const SyncStats(
+          tickets: 0, students: 0, results: 0, codes: 0, lessons: 0);
     }
-    // ====================================================
+
+    // Глобальный мьютекс: если уже идёт синхронизация — ждём тот же Future.
+    if (_ongoingSync != null) {
+      debugPrint('YandexSync: reusing ongoing sync');
+      return _ongoingSync!;
+    }
 
     final url = _decodeLink(input.trim());
     if (url.isEmpty || !url.startsWith('http')) {
       throw Exception('Неверный код доступа');
     }
+
+    final future = _doSync(url);
+    _ongoingSync = future;
+    try {
+      return await future;
+    } finally {
+      _ongoingSync = null;
+    }
+  }
+
+  static Future<SyncStats> _doSync(String url) async {
     try {
       return await _syncAll(url);
     } on SocketException {
@@ -79,6 +131,10 @@ class PublicSyncService {
     } on HttpException {
       debugPrint('YandexSync: HttpException — нет сети');
       throw Exception('Отсутствует подключение к интернету');
+    } finally {
+      if (progress.value.isActive) {
+        progress.value = const SyncProgress(phase: 'done');
+      }
     }
   }
 
@@ -87,15 +143,32 @@ class PublicSyncService {
     var students = 0;
     var results = 0;
     var codes = 0;
+    var lessons = 0;
     final newStudents = <Student>[];
     final newTickets = <Ticket>[];
     final pendingResults = <_PendingResult>[];
+
+    progress.value = const SyncProgress(phase: 'scan');
 
     final files = <_RemoteFile>[];
     await _walk(url, '', files, 0);
     debugPrint('YandexSync: found ${files.length} json files');
 
+    progress.value = SyncProgress(
+      total: files.length,
+      current: 0,
+      phase: 'download',
+    );
+
+    var idx = 0;
     for (final f in files) {
+      idx++;
+      progress.value = SyncProgress(
+        total: files.length,
+        current: idx,
+        currentFile: f.name,
+        phase: 'download',
+      );
       final lowerName = f.name.toLowerCase();
 
       if (lowerName.endsWith('.ecod')) {
@@ -163,7 +236,7 @@ class PublicSyncService {
         continue;
       }
 
-      // ==================== ОБРАБОТКА МАССИВА БИЛЕТОВ ====================
+      // ==================== МАССИВ БИЛЕТОВ ====================
       if (decoded is List) {
         for (final item in decoded) {
           if (item is! Map) continue;
@@ -190,14 +263,14 @@ class PublicSyncService {
             tickets++;
             debugPrint('YandexSync: ticket ok in array "${f.name}"');
           } catch (e) {
-            debugPrint('YandexSync: ticket parse error in array "${f.name}": $e');
+            debugPrint(
+                'YandexSync: ticket parse error in array "${f.name}": $e');
           }
         }
         continue;
       }
-      // ===================================================================
 
-      // Обработка одиночного объекта (билет, студент, результат)
+      // Одиночный объект
       if (decoded is! Map<String, dynamic>) {
         debugPrint('YandexSync: unknown format in "${f.name}"');
         continue;
@@ -231,7 +304,7 @@ class PublicSyncService {
         for (final s in (json['students'] as List)) {
           if (s is! Map) continue;
           final sm = Map<String, dynamic>.from(s);
-          final err = JsonValidator.validateStudentJson(sm);
+          final err = _validateStudent(sm);
           if (err != null) {
             debugPrint('YandexSync: student skipped in "${f.name}": $err');
             continue;
@@ -240,8 +313,10 @@ class PublicSyncService {
           students++;
         }
         debugPrint('YandexSync: students list ok "${f.name}"');
-      } else if (json['login'] != null) {
-        final err = JsonValidator.validateStudentJson(json);
+      } else if (json['login'] != null ||
+          json['enroll_token_hash'] != null ||
+          json['full_name'] != null) {
+        final err = _validateStudent(json);
         if (err != null) {
           debugPrint('YandexSync: student skipped "${f.name}": $err');
           continue;
@@ -249,6 +324,19 @@ class PublicSyncService {
         newStudents.add(_studentFromJson(json));
         students++;
         debugPrint('YandexSync: single student ok "${f.name}"');
+      } else if (json['lessons'] is List) {
+        // ===== НОВОЕ: формат lessons_*.json от ExportService.exportLessons()
+        for (final l in (json['lessons'] as List)) {
+          if (l is! Map) continue;
+          try {
+            final lesson = Lesson.fromJson(Map<String, dynamic>.from(l));
+            await DatabaseService.instance.saveLesson(lesson);
+            lessons++;
+            debugPrint('YandexSync: lesson ok "${f.name}"');
+          } catch (e) {
+            debugPrint('YandexSync: lesson parse error "${f.name}": $e');
+          }
+        }
       } else if (json['result'] is Map) {
         final r = _parseResultFile(json);
         if (r != null) {
@@ -263,6 +351,12 @@ class PublicSyncService {
             'YandexSync: unknown format "${f.name}", keys: ${json.keys.toList()}');
       }
     }
+
+    progress.value = SyncProgress(
+      total: files.length,
+      current: files.length,
+      phase: 'apply',
+    );
 
     if (newStudents.isNotEmpty) {
       await DatabaseService.instance.upsertStudents(newStudents);
@@ -295,7 +389,6 @@ class PublicSyncService {
         final keyDigits = _digits(p.ticketKey);
         Ticket? t;
 
-        // 1. Точное совпадение по ID
         for (final tk in ticketsDb) {
           if (tk.id == p.ticketKey) {
             t = tk;
@@ -303,7 +396,6 @@ class PublicSyncService {
           }
         }
 
-        // 2. Точное совпадение по названию
         if (t == null) {
           for (final tk in ticketsDb) {
             if (tk.title == p.ticketKey) {
@@ -313,7 +405,6 @@ class PublicSyncService {
           }
         }
 
-        // 3. Нечеткое совпадение по цифрам
         if (t == null && keyDigits.isNotEmpty) {
           for (final tk in ticketsDb) {
             if (_digits(tk.id) == keyDigits || _digits(tk.title) == keyDigits) {
@@ -349,27 +440,32 @@ class PublicSyncService {
       }
     }
 
+    progress.value = const SyncProgress(phase: 'done');
+
     return SyncStats(
-        tickets: tickets, students: students, results: results, codes: codes);
+      tickets: tickets,
+      students: students,
+      results: results,
+      codes: codes,
+      lessons: lessons,
+    );
   }
 
-  /// Отправляет обновлённый результат с разрешением пересдачи на Диск.
   static Future<void> publishRetake(ExamResult result) async {
     final storage = AppStorage.instance;
     final student = storage.db.students.firstWhere(
           (s) => s.id == result.studentId,
       orElse: () => const Student(
         id: '',
-        login: 'unknown',
-        password: '',
+        login: '',
         name: '',
         group: '',
-        role: '',
+        role: UserRole.student,
       ),
     );
     final ticket = storage.ticketById(result.ticketId);
 
-    if (ticket != null && student.login != 'unknown') {
+    if (ticket != null && student.id.isNotEmpty) {
       await YandexDiskService().uploadRetake(
         result: result,
         ticket: ticket,
@@ -492,6 +588,8 @@ class PublicSyncService {
     }
   }
 
+  /// Загрузка файла. При сетевой ошибке возвращает null (пропустить
+  /// файл и продолжить синхронизацию остальных), а не роняет весь цикл.
   static Future<String?> _downloadFile(String publicKey, String path) async {
     try {
       final uri = Uri.parse('$_base/download')
@@ -514,23 +612,55 @@ class PublicSyncService {
           : null;
     } catch (e) {
       debugPrint('YandexSync: download error "$path": $e');
-      rethrow;
+      // Не пробрасываем — один файл не должен валить всю синхронизацию.
+      return null;
     }
   }
 
-  static Student _studentFromJson(Map<String, dynamic> s) => Student(
-    id: (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
-        .toString(),
-    name: s['name'] as String? ?? 'Без имени',
-    group: (s['group'] as String?) ?? '',
-    login: (s['login'] as String?) ?? '',
-    password: (s['password'] as String?) ?? '',
-    role: (s['role'] as String?) ?? 'student',
-    allowedGroups: (s['allowed_groups'] as List?)
-        ?.map((e) => e.toString())
-        .toList() ??
-        const [],
-  );
+  static String? _validateStudent(Map<String, dynamic> s) {
+    final hasToken = s['enroll_token_hash'] is String &&
+        (s['enroll_token_hash'] as String).isNotEmpty;
+    if (hasToken) {
+      if (s['id'] == null || s['id'].toString().isEmpty) {
+        return 'нет поля id';
+      }
+      return null;
+    }
+
+    if (s['id'] != null &&
+        s['id'].toString().isNotEmpty &&
+        (s['full_name'] != null || s['name'] != null)) {
+      return null;
+    }
+
+    return JsonValidator.validateStudentJson(s);
+  }
+
+  static Student _studentFromJson(Map<String, dynamic> s) {
+    final id = (s['id'] ?? s['login'] ?? DateTime.now().microsecondsSinceEpoch)
+        .toString();
+    final login = (s['login'] as String?) ?? '';
+    final name =
+        (s['full_name'] as String?) ?? (s['name'] as String?) ?? 'Без имени';
+    final expiresRaw = s['enroll_expires_at'] as String?;
+    final enrollHash = s['enroll_token_hash'] as String?;
+
+    return Student(
+      id: id,
+      name: name,
+      group: (s['group'] as String?) ?? '',
+      login: login.isNotEmpty ? login : id,
+      role: UserRoleX.fromCode(s['role'] as String?),
+      allowedGroups:
+      (s['allowed_groups'] as List?)?.map((e) => e.toString()).toList() ??
+          const [],
+      enrollTokenHash: enrollHash,
+      enrollExpiresAt:
+      expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
+      enrolled: s['enrolled'] as bool? ?? false,
+      enrollRevoked: s['enroll_revoked'] as bool? ?? false,
+    );
+  }
 
   static Ticket _ticketFromJson(Map<String, dynamic> data) {
     final questions = (data['questions'] as List)
@@ -593,10 +723,12 @@ class SyncStats {
   final int students;
   final int results;
   final int codes;
+  final int lessons;
   const SyncStats({
     required this.tickets,
     required this.students,
     this.results = 0,
     this.codes = 0,
+    this.lessons = 0,
   });
 }
