@@ -9,6 +9,8 @@ import '../services/yandex_disk_service.dart';
 import '../services/sync_settings.dart';
 import '../services/json_validator.dart';
 import '../storage.dart';
+import '../core/security/hmac_verifier.dart';
+import '../services/hmac_settings.dart';
 import 'connection_settings.dart';
 
 /// Прогресс синхронизации для UI.
@@ -31,10 +33,10 @@ class SyncProgress {
   @override
   bool operator ==(Object other) =>
       other is SyncProgress &&
-          total == other.total &&
-          current == other.current &&
-          currentFile == other.currentFile &&
-          phase == other.phase;
+      total == other.total &&
+      current == other.current &&
+      currentFile == other.currentFile &&
+      phase == other.phase;
 
   @override
   int get hashCode => Object.hash(total, current, currentFile, phase);
@@ -42,7 +44,7 @@ class SyncProgress {
 
 class PublicSyncService {
   static final ValueNotifier<SyncProgress> progress =
-  ValueNotifier(const SyncProgress());
+      ValueNotifier(const SyncProgress());
 
   /// Глобальный мьютекс: если синхронизация уже идёт, второй вызов
   /// дождётся того же результата (не будет параллельных запросов).
@@ -99,7 +101,6 @@ class PublicSyncService {
           tickets: 0, students: 0, results: 0, codes: 0, lessons: 0);
     }
 
-    // Глобальный мьютекс: если уже идёт синхронизация — ждём тот же Future.
     if (_ongoingSync != null) {
       debugPrint('YandexSync: reusing ongoing sync');
       return _ongoingSync!;
@@ -225,8 +226,12 @@ class PublicSyncService {
         continue;
       }
 
+      // Один раз скачиваем файл
       final body = await _downloadFile(url, f.path);
       if (body == null) continue;
+
+      // Проверка HMAC-подписи (если включена / присутствует)
+      await _verifySignatureIfPresent(url, f, body);
 
       final dynamic decoded;
       try {
@@ -325,7 +330,6 @@ class PublicSyncService {
         students++;
         debugPrint('YandexSync: single student ok "${f.name}"');
       } else if (json['lessons'] is List) {
-        // ===== НОВОЕ: формат lessons_*.json от ExportService.exportLessons()
         for (final l in (json['lessons'] as List)) {
           if (l is! Map) continue;
           try {
@@ -454,7 +458,7 @@ class PublicSyncService {
   static Future<void> publishRetake(ExamResult result) async {
     final storage = AppStorage.instance;
     final student = storage.db.students.firstWhere(
-          (s) => s.id == result.studentId,
+      (s) => s.id == result.studentId,
       orElse: () => const Student(
         id: '',
         login: '',
@@ -499,6 +503,54 @@ class PublicSyncService {
     return null;
   }
 
+  /// Проверяет подпись для файла. Если `.sig` рядом нет:
+  /// - `hmacEnforce == true` → бросает исключение;
+  /// - иначе — предупреждение в лог, продолжаем.
+  /// Если `.sig` есть, но секрет не задан — аналогично.
+  static Future<void> _verifySignatureIfPresent(
+    String publicKey,
+    _RemoteFile f,
+    String content,
+  ) async {
+    // Подписываем только .json (не .ecod/.acod)
+    if (!f.name.toLowerCase().endsWith('.json')) return;
+
+    final sigPath = '${f.path}.sig';
+    final sigBody = await _downloadFile(publicKey, sigPath);
+    final secret = await HmacSettings.getSecret();
+    final enforce = await HmacSettings.isEnforced();
+
+    if (sigBody == null) {
+      if (enforce) {
+        throw Exception('HMAC: missing signature for ${f.name}');
+      }
+      if (secret != null) {
+        debugPrint('YandexSync: no signature for ${f.name} (not enforced)');
+      }
+      return;
+    }
+
+    if (secret == null || secret.isEmpty) {
+      if (enforce) {
+        throw Exception('HMAC: secret is not configured');
+      }
+      debugPrint('YandexSync: signature present for ${f.name}, '
+          'but no secret configured — skip verification');
+      return;
+    }
+
+    final ok = HmacVerifier.verify(
+      content: content,
+      signatureHex: sigBody,
+      secret: secret,
+    );
+
+    if (!ok) {
+      throw Exception('HMAC: verification failed for ${f.name}');
+    }
+    debugPrint('YandexSync: signature ok for ${f.name}');
+  }
+
   static _PendingResult? _parseResultFile(Map<String, dynamic> data) {
     final student = _asMap(data['student']);
     final ticket = _asMap(data['ticket']);
@@ -510,25 +562,25 @@ class PublicSyncService {
     if (login.isEmpty && name.isEmpty) return null;
 
     final ticketKey =
-    (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
+        (ticket?['id'] ?? ticket?['title'] ?? '').toString().trim();
 
     final score = _asInt(result['score']);
     final total = _asInt(result['total'] ?? result['maxScore'] ?? 0);
     final dateRaw = (result['date'] ??
-        result['finishedAt'] ??
-        result['finished_at'] ??
-        result['timestamp'] ??
-        '')
+            result['finishedAt'] ??
+            result['finished_at'] ??
+            result['timestamp'] ??
+            '')
         .toString();
     final date = DateTime.tryParse(dateRaw) ?? DateTime.now();
 
     final id = (result['id'] ??
-        'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
+            'sync_${login}_${ticketKey}_${date.millisecondsSinceEpoch}')
         .toString();
 
     final percentRaw = result['percent'];
     final percent =
-    percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
+        percentRaw is num ? percentRaw.toInt() : int.tryParse('$percentRaw');
 
     final passedRaw = result['passed'];
     final passed = passedRaw is bool
@@ -605,14 +657,13 @@ class PublicSyncService {
       final href = (jsonDecode(resp.body) as Map<String, dynamic>)['href'];
       if (href is! String) return null;
       final fileResp =
-      await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
+          await http.get(Uri.parse(href)).timeout(const Duration(seconds: 30));
       debugPrint('YandexSync: download "$path" HTTP ${fileResp.statusCode}');
       return fileResp.statusCode == 200
           ? utf8.decode(fileResp.bodyBytes)
           : null;
     } catch (e) {
       debugPrint('YandexSync: download error "$path": $e');
-      // Не пробрасываем — один файл не должен валить всю синхронизацию.
       return null;
     }
   }
@@ -652,11 +703,11 @@ class PublicSyncService {
       login: login.isNotEmpty ? login : id,
       role: UserRoleX.fromCode(s['role'] as String?),
       allowedGroups:
-      (s['allowed_groups'] as List?)?.map((e) => e.toString()).toList() ??
-          const [],
+          (s['allowed_groups'] as List?)?.map((e) => e.toString()).toList() ??
+              const [],
       enrollTokenHash: enrollHash,
       enrollExpiresAt:
-      expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
+          expiresRaw != null ? DateTime.tryParse(expiresRaw) : null,
       enrolled: s['enrolled'] as bool? ?? false,
       enrollRevoked: s['enroll_revoked'] as bool? ?? false,
     );
@@ -665,22 +716,22 @@ class PublicSyncService {
   static Ticket _ticketFromJson(Map<String, dynamic> data) {
     final questions = (data['questions'] as List)
         .map((q) => Question(
-      text: q['text'] as String,
-      options: List<String>.from(q['options'] as List),
-      correct: q['correct'] as int,
-      hint: q['hint'] as String?,
-    ))
+              text: q['text'] as String,
+              options: List<String>.from(q['options'] as List),
+              correct: q['correct'] as int,
+              hint: q['hint'] as String?,
+            ))
         .toList();
     return Ticket(
       id: (data['id'] ??
-          data['title'] ??
-          'ticket_${DateTime.now().millisecondsSinceEpoch}')
+              data['title'] ??
+              'ticket_${DateTime.now().millisecondsSinceEpoch}')
           .toString(),
       title: data['title'] as String? ?? 'Билет',
       questions: questions,
       allowedGroups: (data['allowed_groups'] as List?)
-          ?.map((e) => e.toString())
-          .toList() ??
+              ?.map((e) => e.toString())
+              .toList() ??
           const [],
     );
   }

@@ -21,7 +21,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        isCoreLibraryDesugaringEnabled = true // Включено для flutter_local_notifications
+        isCoreLibraryDesugaringEnabled = true
     }
 
     signingConfigs {
@@ -40,8 +40,7 @@ android {
             isShrinkResources = false
         }
         debug {
-            // Для debug-сборки используем дефолтную отладочную подпись,
-            // чтобы не требовать наличия ключей при локальном запуске.
+            // debug-сборка использует дефолтную отладочную подпись
         }
     }
 
@@ -55,7 +54,6 @@ android {
     }
 }
 
-// Блок для настроек компилятора Kotlin
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -66,9 +64,6 @@ flutter {
     source = "../.."
 }
 
-// ==========================================
-// ВАЖНО: Этот блок был пропущен!
-// ==========================================
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

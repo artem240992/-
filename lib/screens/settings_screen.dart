@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:url_launcher/url_launcher.dart';
 import '../services/connection_settings.dart';
+import '../services/hmac_settings.dart';
 import '../services/link_masker.dart';
 import '../services/sync_settings.dart';
 import '../services/token_storage.dart';
@@ -29,10 +30,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _tokenCtrl = TextEditingController();
   final _clientIdCtrl = TextEditingController();
   final _defaultUrlCtrl = TextEditingController();
+  final _hmacCtrl = TextEditingController();
+
   bool _loading = true;
   bool _hasToken = false;
   bool _hasClientId = false;
   bool _hasDefaultUrl = false;
+  bool _hasHmacSecret = false;
+  bool _hmacEnforced = false;
 
   // Маскировка ссылки для не-админа: false — показываем маску,
   // true — режим редактирования (поле всегда пустое, путь не виден).
@@ -46,6 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadHmac();
   }
 
   @override
@@ -54,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _tokenCtrl.dispose();
     _clientIdCtrl.dispose();
     _defaultUrlCtrl.dispose();
+    _hmacCtrl.dispose();
     super.dispose();
   }
 
@@ -75,8 +82,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  /// Сохранение ссылки. Администратор меняет её без кода доступа,
-  /// остальным требуется код, выданный администратором.
+  Future<void> _loadHmac() async {
+    final s = await HmacSettings.getSecret();
+    final e = await HmacSettings.isEnforced();
+    if (!mounted) return;
+    setState(() {
+      _hasHmacSecret = s != null && s.isNotEmpty;
+      _hmacEnforced = e;
+    });
+  }
+
+  Future<void> _saveHmacSecret() async {
+    final s = _hmacCtrl.text.trim();
+    if (s.length < 16) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('HMAC-секрет — минимум 16 символов')),
+      );
+      return;
+    }
+    await HmacSettings.saveSecret(s);
+    if (!mounted) return;
+    setState(() {
+      _hasHmacSecret = true;
+      _hmacCtrl.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('HMAC-секрет сохранён'),
+        backgroundColor: AppColors.of(context).success,
+      ),
+    );
+  }
+
+  Future<void> _clearHmacSecret() async {
+    await HmacSettings.clearSecret();
+    if (!mounted) return;
+    setState(() => _hasHmacSecret = false);
+  }
+
   Future<void> _save() async {
     final url = _urlCtrl.text.trim();
     if (url.isEmpty) {
@@ -87,10 +130,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     final user = AppStorage.instance.currentUser;
-    // ИСПРАВЛЕНО: role — enum UserRole, используем геттер isAdmin
     final isAdmin = user?.isAdmin ?? false;
 
-    // ---------- АДМИН: сохранение без кода ----------
     if (isAdmin) {
       await SyncSettings.saveUrl(url);
       if (!mounted) return;
@@ -104,7 +145,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
-    // ---------- ОСТАЛЬНЫЕ: подтверждение кодом доступа ----------
     final code = await showDialog<String>(
       context: context,
       builder: (ctx) {
@@ -202,8 +242,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       MaterialPageRoute(builder: (_) => QrCardScreen(link: url)),
     );
   }
-
-  // ==================== ПОДКЛЮЧЕНИЕ К ЯНДЕКСУ ====================
 
   Future<void> _saveClientId() async {
     final id = _clientIdCtrl.text.trim();
@@ -358,7 +396,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final c = AppColors.of(context);
     final user = AppStorage.instance.currentUser;
     final isTeacher = user?.isTeacher ?? false;
-    // ИСПРАВЛЕНО: role — enum UserRole
     final isAdmin = user?.isAdmin ?? false;
     final canManageTeacherCodes = isAdmin || isTeacher;
 
@@ -568,6 +605,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: _saveDefaultUrl,
               icon: const Icon(Icons.save_outlined),
               label: const Text('Сохранить ссылку по умолчанию'),
+            ),
+
+            // ---------- HMAC-ПОДПИСЬ JSON ----------
+            const SizedBox(height: 16),
+            const Text('4. HMAC-подпись JSON',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              _hasHmacSecret
+                  ? 'Секрет сохранён. При синхронизации будет проверяться '
+                      'подпись файлов.'
+                  : 'Секрет для HMAC-подписи JSON (тот же, что в '
+                      'Константа.HMACСекрет в 1С). Нужен для защиты от '
+                      'подмены students.json и tickets.json.',
+              style:
+                  TextStyle(fontSize: 13, color: c.textSecondary, height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            if (!_hasHmacSecret) ...[
+              TextField(
+                controller: _hmacCtrl,
+                maxLines: 1,
+                autocorrect: false,
+                enableSuggestions: false,
+                obscureText: true,
+                decoration:
+                    const InputDecoration(hintText: 'секрет ≥ 16 символов'),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: _saveHmacSecret,
+                icon: const Icon(Icons.vpn_key_outlined),
+                label: const Text('Сохранить HMAC-секрет'),
+              ),
+            ],
+            if (_hasHmacSecret)
+              OutlinedButton.icon(
+                onPressed: _clearHmacSecret,
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Удалить HMAC-секрет'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.danger,
+                  side: BorderSide(color: c.dangerBorder),
+                  backgroundColor: c.dangerBg,
+                ),
+              ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Требовать подпись'),
+              subtitle: const Text(
+                'Отказывать в синхронизации, если .sig отсутствует',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              value: _hmacEnforced,
+              onChanged: (v) async {
+                await HmacSettings.setEnforced(v);
+                if (mounted) setState(() => _hmacEnforced = v);
+              },
             ),
           ],
 

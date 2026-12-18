@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
+import '../core/security/hmac_verifier.dart';
 import '../data/repositories/student_repository.dart';
 import 'enroll_rate_limiter.dart';
+import 'hmac_settings.dart';
 import 'outbox_service.dart';
 import 'yandex_disk_api.dart';
 
@@ -32,22 +34,70 @@ class EnrollmentService {
 
   Future<Map<String, dynamic>> _loadRoster() async {
     String? raw;
+    String? usedPath;
+
     for (final path in [_studentsPath, '/exam_data/students.json']) {
       try {
         raw = await api.downloadText(path);
-        if (raw != null) break;
+        if (raw != null) {
+          usedPath = path;
+          break;
+        }
       } on YandexDiskException {
         // 404 или сеть — пробуем следующий путь
       }
     }
-    if (raw == null) {
+    if (raw == null || usedPath == null) {
       throw YandexDiskException('students.json not found on Disk');
     }
+
+    // HMAC-проверка (если настроена)
+    await _verifyStudentsSignature(raw, usedPath);
+
     final decoded = jsonDecode(raw);
     if (decoded is! Map<String, dynamic>) {
       throw YandexDiskException('students.json has invalid format');
     }
     return decoded;
+  }
+
+  /// Проверка HMAC-подписи `students.json`.
+  /// Если `.sig` рядом нет — поведение зависит от флага «Требовать подпись»:
+  /// - `true` → `EnrollError.invalidToken` (не доверяем файлу);
+  /// - `false` → пропускаем (legacy-режим).
+  Future<void> _verifyStudentsSignature(String content, String path) async {
+    String? sigBody;
+    try {
+      sigBody = await api.downloadText('$path.sig');
+    } on YandexDiskException {
+      sigBody = null;
+    }
+
+    final secret = await HmacSettings.getSecret();
+    final enforce = await HmacSettings.isEnforced();
+
+    if (sigBody == null) {
+      if (enforce) {
+        throw EnrollError.invalidToken;
+      }
+      return;
+    }
+
+    if (secret == null || secret.isEmpty) {
+      if (enforce) {
+        throw EnrollError.invalidToken;
+      }
+      return;
+    }
+
+    final ok = HmacVerifier.verify(
+      content: content,
+      signatureHex: sigBody,
+      secret: secret,
+    );
+    if (!ok) {
+      throw EnrollError.invalidToken;
+    }
   }
 
   Future<({String id, String fullName, String? group, String? examId})>
